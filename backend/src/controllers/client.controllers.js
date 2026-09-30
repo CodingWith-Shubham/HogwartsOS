@@ -122,16 +122,25 @@ const getClients = asyncHandler(async (req, res) => {
 const createClient = asyncHandler(async (req, res) => {
     const body = req.body;
 
-    const phoneNumber = body.phoneNumber || body.contact || "";
-    const clientEmail = body.clientEmail || body.email || "";
+    // When skipIfDuplicate is true (bulk upload mode) we skip duplicate
+    // records silently instead of rejecting the entire request.
+    const skipIfDuplicate = body.skipIfDuplicate === true || body.skipIfDuplicate === 'true';
+
+    const phoneNumber = (body.phoneNumber || body.contact || "").trim();
+    const clientEmail = (body.clientEmail || body.email || "").trim().toLowerCase();
 
     const duplicateQuery = { $or: [] };
     if (phoneNumber) duplicateQuery.$or.push({ phoneNumber });
-    if (clientEmail) duplicateQuery.$or.push({ clientEmail });
+    if (clientEmail) duplicateQuery.$or.push({ clientEmail: { $regex: new RegExp(`^${clientEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
 
     if (duplicateQuery.$or.length > 0) {
         const existingClient = await Client.findOne(duplicateQuery);
         if (existingClient) {
+            if (skipIfDuplicate) {
+                // Silently skip — return the existing lead so the frontend can
+                // mark the row as "skipped" rather than "error".
+                return res.status(200).json(new ApiResponse(200, { lead: existingClient, skipped: true }, `Skipped: duplicate ${existingClient.phoneNumber === phoneNumber ? 'phone' : 'email'} (Lead ID: ${existingClient.leadId}).`));
+            }
             const matchType = existingClient.phoneNumber === phoneNumber ? 'phone number' : 'email address';
             throw new ApiError(409, `A lead with this ${matchType} already exists (Lead ID: ${existingClient.leadId}).`);
         }

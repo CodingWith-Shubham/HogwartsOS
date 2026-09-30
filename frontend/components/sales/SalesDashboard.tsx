@@ -361,15 +361,17 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     cost?: string;
     assignedTo?: string;
     reachoutDone?: string;
-    _status?: 'pending' | 'uploading' | 'success' | 'error';
+    _status?: 'pending' | 'uploading' | 'success' | 'skipped' | 'error';
     _error?: string;
   };
   const [bulkRows, setBulkRows] = useState<BulkLeadRow[]>([]);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [bulkProgress, setBulkProgress] = useState(0);
   const [bulkParsing, setBulkParsing] = useState(false);
+  const [bulkSkipDuplicates, setBulkSkipDuplicates] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [assignedTo, setAssignedTo] = useState<string>(DEFAULT_ASSIGNED_TO);
+  const [bulkSummary, setBulkSummary] = useState<{ success: number; skipped: number; errors: number } | null>(null);
 
   useEffect(() => {
     if (salesMembers.length > 0 && assignedTo === FALLBACK_SALES_MEMBERS[0]) {
@@ -827,6 +829,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       setLeadSheetMode('manual');
       setBulkRows([]);
       setBulkProgress(0);
+      setBulkSummary(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -842,36 +845,109 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       const raw: Record<string, any>[] = utils.sheet_to_json(ws, { defval: '' });
 
       const HEADER_MAP: Record<string, keyof BulkLeadRow> = {
+        // Company / name variants
         'company name': 'company',
         'company': 'company',
         'name': 'company',
+        'business name': 'company',
+        'brand name': 'company',
+        'brand': 'company',
+        'client': 'company',
+        'lead name': 'company',
+        'full name': 'company',
+        'customer name': 'company',
+        // Contact / phone variants
         'contact number': 'contact',
+        'contact no': 'contact',
+        'contact no.': 'contact',
         'contact': 'contact',
         'phone': 'contact',
         'phone number': 'contact',
+        'phone no': 'contact',
+        'phone no.': 'contact',
+        'mobile': 'contact',
+        'mobile number': 'contact',
+        'mobile no': 'contact',
+        'whatsapp number': 'contact',
+        'whatsapp no': 'contact',
+        'number': 'contact',
+        'no.': 'contact',
+        'no': 'contact',
+        // WhatsApp / client name
         'client name': 'whatsapp',
         'whatsapp username': 'whatsapp',
         'whatsapp': 'whatsapp',
+        'wa name': 'whatsapp',
+        'wa username': 'whatsapp',
+        // Email
         'client email': 'clientEmail',
         'email': 'clientEmail',
+        'email address': 'clientEmail',
+        'e-mail': 'clientEmail',
+        // Cost
         'cost': 'cost',
         'cost in ₹': 'cost',
         'cost (₹)': 'cost',
+        'price': 'cost',
+        'amount': 'cost',
+        'budget': 'cost',
+        'quoted price': 'cost',
+        // Assigned to
         'assigned to': 'assignedTo',
         'assign to': 'assignedTo',
+        'assignee': 'assignedTo',
+        'salesperson': 'assignedTo',
+        'sales person': 'assignedTo',
+        'sales rep': 'assignedTo',
+        // Reachout
         'reachout done': 'reachoutDone',
         'reachout': 'reachoutDone',
+        'reached out': 'reachoutDone',
       };
+
+      // Keyword-based fuzzy fallback for unrecognised column headers
+      const FUZZY_MAP: { keyword: string; field: keyof BulkLeadRow }[] = [
+        { keyword: 'phone', field: 'contact' },
+        { keyword: 'mobile', field: 'contact' },
+        { keyword: 'contact', field: 'contact' },
+        { keyword: 'number', field: 'contact' },
+        { keyword: 'company', field: 'company' },
+        { keyword: 'brand', field: 'company' },
+        { keyword: 'business', field: 'company' },
+        { keyword: 'email', field: 'clientEmail' },
+        { keyword: 'mail', field: 'clientEmail' },
+        { keyword: 'cost', field: 'cost' },
+        { keyword: 'price', field: 'cost' },
+        { keyword: 'amount', field: 'cost' },
+        { keyword: 'assign', field: 'assignedTo' },
+        { keyword: 'whatsapp', field: 'whatsapp' },
+      ];
 
       const mapped: BulkLeadRow[] = raw.map((row) => {
         const result: BulkLeadRow = { company: '', contact: '', _status: 'pending' };
+        const assignedFields = new Set<keyof BulkLeadRow>();
         for (const [rawKey, rawVal] of Object.entries(row)) {
-          const normalized = String(rawKey).trim().toLowerCase();
-          const field = HEADER_MAP[normalized];
-          if (field) (result as any)[field] = String(rawVal ?? '').trim();
+          const normalized = String(rawKey).trim().toLowerCase().replace(/\s+/g, ' ');
+          const val = String(rawVal ?? '').trim();
+          if (!val) continue;
+          // Exact match first
+          let field: keyof BulkLeadRow | undefined = HEADER_MAP[normalized];
+          // Fuzzy fallback — only if exact match not found and field not yet set
+          if (!field) {
+            for (const fz of FUZZY_MAP) {
+              if (normalized.includes(fz.keyword) && !assignedFields.has(fz.field)) {
+                field = fz.field;
+                break;
+              }
+            }
+          }
+          if (field && !assignedFields.has(field)) {
+            (result as any)[field] = val;
+            assignedFields.add(field);
+          }
         }
         return result;
-      }).filter((r) => r.company || r.contact);
+      }).filter((r) => r.company || r.contact || r.whatsapp);
 
       if (mapped.length === 0) {
         toast.error('No valid rows found', { description: 'Make sure the Excel has Company Name and Contact Number columns.' });
@@ -901,50 +977,73 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     if (bulkRows.length === 0) return;
     setBulkUploading(true);
     setBulkProgress(0);
+    setBulkSummary(null);
     let successCount = 0;
+    let skippedCount = 0;
     let errorCount = 0;
 
-    const updatedRows = [...bulkRows];
-    for (let i = 0; i < updatedRows.length; i++) {
-      updatedRows[i] = { ...updatedRows[i], _status: 'uploading' };
+    const BATCH_SIZE = 5;
+    const updatedRows: BulkLeadRow[] = bulkRows.map(r => ({ ...r, _status: 'pending' as BulkLeadRow['_status'] }));
+    setBulkRows([...updatedRows]);
+
+    for (let i = 0; i < updatedRows.length; i += BATCH_SIZE) {
+      const batch = updatedRows.slice(i, i + BATCH_SIZE);
+      // Mark batch as uploading
+      batch.forEach((_, bi) => { updatedRows[i + bi] = { ...updatedRows[i + bi], _status: 'uploading' }; });
       setBulkRows([...updatedRows]);
-      try {
-        const row = updatedRows[i];
-        const response = await authFetch('/api/clients', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: row.company,
-            phoneNumber: row.contact,
-            whatsapp: row.whatsapp || '',
-            clientEmail: row.clientEmail || '',
-            cost: row.cost || '0',
-            assignedTo: row.assignedTo || salesMembers[0] || DEFAULT_ASSIGNED_TO,
-            reachoutDone: row.reachoutDone || 'No',
-          }),
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          updatedRows[i] = { ...updatedRows[i], _status: 'error', _error: data.error || 'Failed' };
-          errorCount++;
-        } else {
-          updatedRows[i] = { ...updatedRows[i], _status: 'success' };
-          successCount++;
-        }
-      } catch {
-        updatedRows[i] = { ...updatedRows[i], _status: 'error', _error: 'Network error' };
-        errorCount++;
-      }
+
+      await Promise.all(
+        batch.map(async (row, bi) => {
+          const rowIdx = i + bi;
+          try {
+            const response = await authFetch('/api/clients', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: row.company,
+                phoneNumber: row.contact,
+                whatsapp: row.whatsapp || '',
+                clientEmail: row.clientEmail || '',
+                cost: row.cost || '0',
+                assignedTo: row.assignedTo || salesMembers[0] || DEFAULT_ASSIGNED_TO,
+                reachoutDone: row.reachoutDone || 'No',
+                skipIfDuplicate: bulkSkipDuplicates,
+              }),
+            });
+            const data = await response.json();
+            if (!response.ok) {
+              updatedRows[rowIdx] = { ...updatedRows[rowIdx], _status: 'error', _error: data.error || 'Failed' };
+              errorCount++;
+            } else if (data.skipped) {
+              updatedRows[rowIdx] = { ...updatedRows[rowIdx], _status: 'skipped', _error: 'Duplicate skipped' };
+              skippedCount++;
+            } else {
+              updatedRows[rowIdx] = { ...updatedRows[rowIdx], _status: 'success' };
+              successCount++;
+            }
+          } catch {
+            updatedRows[rowIdx] = { ...updatedRows[rowIdx], _status: 'error', _error: 'Network error' };
+            errorCount++;
+          }
+        })
+      );
+
       setBulkRows([...updatedRows]);
-      setBulkProgress(Math.round(((i + 1) / updatedRows.length) * 100));
+      setBulkProgress(Math.round((Math.min(i + BATCH_SIZE, updatedRows.length) / updatedRows.length) * 100));
     }
 
     setBulkUploading(false);
+    setBulkSummary({ success: successCount, skipped: skippedCount, errors: errorCount });
     if (successCount > 0) {
-      toast.success(`${successCount} lead(s) created successfully!`, {
-        description: errorCount > 0 ? `${errorCount} lead(s) failed — check the table for details.` : undefined,
+      toast.success(`${successCount} lead(s) created!`, {
+        description: [
+          skippedCount > 0 ? `${skippedCount} duplicate(s) skipped` : '',
+          errorCount > 0 ? `${errorCount} failed` : '',
+        ].filter(Boolean).join(' · ') || undefined,
       });
       await refreshLeads(true);
+    } else if (skippedCount > 0 && errorCount === 0) {
+      toast.info('All leads were already in the system and were skipped.');
     } else {
       toast.error('All leads failed to upload', { description: 'Check the error details in the table.' });
     }
@@ -2644,7 +2743,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                       <button
                         type="button"
                         className="text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => { setBulkRows([]); setBulkProgress(0); if (fileInputRef.current) fileInputRef.current.value = ''; }}
+                        onClick={() => { setBulkRows([]); setBulkProgress(0); setBulkSummary(null); if (fileInputRef.current) fileInputRef.current.value = ''; }}
                       >
                         Clear
                       </button>
@@ -2680,7 +2779,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                       </thead>
                       <tbody>
                         {bulkRows.map((row, idx) => (
-                          <tr key={idx} className={cn('border-t border-border', row._status === 'error' && 'bg-red-500/5')}>
+                          <tr key={idx} className={cn('border-t border-border', row._status === 'error' && 'bg-red-500/5', row._status === 'skipped' && 'bg-amber-500/5')}>
                             <td className="px-3 py-2 text-muted-foreground">{idx + 1}</td>
                             <td className="px-3 py-2 font-medium max-w-[120px] truncate">
                               {row.company || <span className="text-red-500">Missing</span>}
@@ -2695,6 +2794,11 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                               {row._status === 'pending' && <span className="inline-block h-2 w-2 rounded-full bg-muted-foreground/40" />}
                               {row._status === 'uploading' && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
                               {row._status === 'success' && <CheckCircle className="h-3.5 w-3.5 text-green-500" />}
+                              {row._status === 'skipped' && (
+                                <span title="Duplicate — skipped">
+                                  <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
+                                </span>
+                              )}
                               {row._status === 'error' && (
                                 <span title={row._error}>
                                   <XCircle className="h-3.5 w-3.5 text-red-500" />
@@ -2709,32 +2813,59 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
 
                   {/* Error summary */}
                   {bulkRows.some(r => r._status === 'error') && (
-                    <div className="space-y-1">
-                      {bulkRows.filter(r => r._status === 'error').map((r, i) => (
+                    <div className="space-y-1 max-h-32 overflow-y-auto">
+                      {bulkRows.filter(r => r._status === 'error').slice(0, 20).map((r, i) => (
                         <p key={i} className="text-xs text-red-500">
-                          Row {bulkRows.indexOf(r) + 1} ({r.company}): {r._error}
+                          Row {bulkRows.indexOf(r) + 1} ({r.company || r.contact}): {r._error}
                         </p>
                       ))}
+                      {bulkRows.filter(r => r._status === 'error').length > 20 && (
+                        <p className="text-xs text-muted-foreground">…and {bulkRows.filter(r => (r as any)._status === 'error').length - 20} more errors</p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Upload summary */}
+                  {bulkSummary && (
+                    <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm space-y-1">
+                      <p className="font-medium">Upload complete</p>
+                      <div className="flex flex-wrap gap-3 text-xs">
+                        <span className="text-green-600">✅ {bulkSummary.success} created</span>
+                        {bulkSummary.skipped > 0 && <span className="text-amber-600">⏭ {bulkSummary.skipped} skipped (duplicates)</span>}
+                        {bulkSummary.errors > 0 && <span className="text-red-600">❌ {bulkSummary.errors} failed</span>}
+                      </div>
                     </div>
                   )}
                 </div>
               )}
 
-              <SheetFooter className="mt-2">
-                <Button type="button" variant="outline" onClick={() => setLeadOpen(false)} disabled={bulkUploading}>
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  disabled={bulkRows.length === 0 || bulkUploading || bulkParsing}
-                  onClick={handleBulkUpload}
-                >
-                  {bulkUploading ? (
-                    <><Loader2 className="mr-1.5 h-4 w-4 animate-spin" />Uploading…</>
-                  ) : (
-                    <><Upload className="mr-1.5 h-4 w-4" />Upload {bulkRows.length > 0 ? `${bulkRows.length} Lead${bulkRows.length !== 1 ? 's' : ''}` : 'Leads'}</>
-                  )}
-                </Button>
+              <SheetFooter className="mt-2 flex-col gap-2">
+                {/* Skip duplicates toggle */}
+                <label className="flex items-center gap-2 text-sm cursor-pointer w-full">
+                  <input
+                    type="checkbox"
+                    checked={bulkSkipDuplicates}
+                    onChange={e => setBulkSkipDuplicates(e.target.checked)}
+                    className="h-4 w-4 rounded border-border accent-primary"
+                  />
+                  <span className="text-muted-foreground">Skip duplicates (recommended)</span>
+                </label>
+                <div className="flex gap-2 w-full justify-end">
+                  <Button type="button" variant="outline" onClick={() => setLeadOpen(false)} disabled={bulkUploading}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={bulkRows.length === 0 || bulkUploading || bulkParsing}
+                    onClick={handleBulkUpload}
+                  >
+                    {bulkUploading ? (
+                      <><Loader2 className="mr-1.5 h-4 w-4 animate-spin" />Uploading…</>
+                    ) : (
+                      <><Upload className="mr-1.5 h-4 w-4" />Upload {bulkRows.length > 0 ? `${bulkRows.length} Lead${bulkRows.length !== 1 ? 's' : ''}` : 'Leads'}</>
+                    )}
+                  </Button>
+                </div>
               </SheetFooter>
             </div>
           )}

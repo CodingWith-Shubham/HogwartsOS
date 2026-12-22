@@ -213,26 +213,10 @@ function DurationSelect({
 
 function UploadStatusBadge({ shoot }: { shoot: Shoot }) {
   if (isTrue(shoot.driveLinkUploaded)) {
-    return <Badge className="bg-green-500/15 text-green-600 border-green-500/30">Uploaded</Badge>;
+    return <Badge className="bg-success/15 text-success border-success/30">Footage in</Badge>;
   }
 
-  return <Badge className="bg-amber-500/15 text-amber-600 border-amber-500/30">Pending Upload</Badge>;
-}
-
-function YesNoBadge({ label, value }: { label: string; value: string }) {
-  const yes = isYes(value);
-  return (
-    <Badge
-      variant="outline"
-      className={cn(
-        yes
-          ? 'bg-green-500/10 text-green-600 border-green-500/30'
-          : 'bg-secondary text-muted-foreground'
-      )}
-    >
-      {label}: {yes ? 'Yes' : 'No'}
-    </Badge>
-  );
+  return <Badge className="bg-warning/15 text-warning border-warning/30">No footage yet</Badge>;
 }
 
 function ShootCalendar({
@@ -302,13 +286,13 @@ function ShootCalendar({
                       className={cn(
                         "w-full rounded border px-2 py-1 text-left text-[11px]",
                         shoot.bookingStatus === 'tentative'
-                          ? "bg-amber-500/15 border-amber-500/30 text-amber-600 hover:bg-amber-500/20"
-                          : "bg-blue-500/15 border-blue-500/30 text-blue-600 hover:bg-blue-500/20"
+                          ? "bg-warning/15 border-warning/30 text-warning hover:bg-warning/20"
+                          : "bg-info/15 border-info/30 text-info hover:bg-info/20"
                       )}
                     >
                       <span className="block truncate font-medium">{shoot.clientName}</span>
                       {isSpaceOnlyShoot(shoot) ? (
-                        <span className="block truncate font-semibold">🏢 Only space</span>
+                        <span className="block truncate font-semibold">Studio only</span>
                       ) : (
                         <span className="block truncate">{formatTime12Hour(shoot.shootStartTime)} - {formatTime12Hour(shoot.shootEndTime)}</span>
                       )}
@@ -367,19 +351,19 @@ function ShootCard({
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-medium">{shoot.clientName || 'Untitled shoot'}</p>
               {isSpaceOnlyShoot(shoot) && (
-                <Badge className="bg-sky-500/15 text-sky-600 border-sky-500/30">🏢 Only space</Badge>
+                <Badge className="bg-info/15 text-info border-info/30">Studio only</Badge>
               )}
               {isTrue(shoot.editedByShootTeam) && (
-                <Badge className="bg-orange-500/15 text-orange-600 border-orange-500/30">Edited</Badge>
+                <Badge className="bg-warning/15 text-warning border-warning/30">Edited</Badge>
               )}
               {shoot.bookingStatus === 'tentative' && (
-                <Badge className="bg-amber-500/15 text-amber-600 border-amber-500/30">Tentative Hold</Badge>
+                <Badge className="bg-warning/15 text-warning border-warning/30">Tentative</Badge>
               )}
               {shoot.bookingStatus === 'confirmed' && (
-                <Badge className="bg-green-500/15 text-green-600 border-green-500/30">Confirmed</Badge>
+                <Badge className="bg-success/15 text-success border-success/30">Confirmed</Badge>
               )}
               {shoot.bookingStatus === 'conflict' && (
-                <Badge className="bg-red-500/15 text-red-600 border-red-500/30">Conflict: Slot Taken</Badge>
+                <Badge className="bg-danger/15 text-danger border-danger/30">Slot taken</Badge>
               )}
               {shoot.bookingStatus === 'cancelled' && (
                 <Badge className="bg-secondary text-muted-foreground line-through">Cancelled</Badge>
@@ -392,51 +376,37 @@ function ShootCard({
           <UploadStatusBadge shoot={shoot} />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-          <div>
-            <p className="text-xs text-muted-foreground">Shoot Date</p>
-            <p>{formatDate(shoot.shootDate)}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Shoot Time</p>
-            <p>
-              {isSpaceOnlyShoot(shoot)
-                ? '—'
-                : `${formatTime12Hour(shoot.shootStartTime)} - ${formatTime12Hour(shoot.shootEndTime)}`}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Record Time</p>
-            <p>{shoot.recordTime || '-'}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Studio Time</p>
-            <p>{shoot.studioTime || '-'}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Room</p>
-            <p>{shoot.setName || '-'}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Camera</p>
-            <p>{isSpaceOnlyShoot(shoot) ? '—' : (shoot.camera || '1')}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Shoot Member</p>
-            <p>{shoot.shootMemberName || '-'}</p>
-          </div>
+        <div>
+          <p className="font-medium">
+            {formatDate(shoot.shootDate)}
+            {!isSpaceOnlyShoot(shoot) &&
+              `, ${formatTime12Hour(shoot.shootStartTime)} to ${formatTime12Hour(shoot.shootEndTime)}`}
+          </p>
+          <p className="mt-0.5 text-muted-foreground">
+            {[shoot.setName, shoot.shootMemberName].filter(Boolean).join(', ') || 'No room or crew set'}
+          </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <YesNoBadge label="Teleprompter" value={shoot.teleprompter} />
-          <YesNoBadge label="BTS" value={shoot.bts} />
-        </div>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
+          {[
+            ['Studio time', shoot.studioTime || 'Not set'],
+            ['Record time', shoot.recordTime || 'Not set'],
+            ...(isSpaceOnlyShoot(shoot) ? [] : [['Cameras', shoot.camera || '1']]),
+            ['Teleprompter', isYes(shoot.teleprompter) ? 'Yes' : 'No'],
+            ['Behind the scenes', isYes(shoot.bts) ? 'Yes' : 'No'],
+          ].map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
 
         {!uploaded ? (
           <div className="space-y-3 border-t border-border pt-3">
             <div className="flex gap-2 flex-wrap">
               <Button variant="outline" size="sm" onClick={() => onEdit(shoot)}>
-                Edit Post-Shoot Details
+                Edit shoot details
               </Button>
               {shoot.bookingStatus === 'tentative' && onCancelShoot && (
                 <Button
@@ -444,10 +414,10 @@ function ShootCard({
                   size="sm"
                   onClick={() => onCancelShoot(shoot)}
                   disabled={cancellingId === shoot.shootId}
-                  className="border-red-500/40 text-red-500 hover:bg-red-500/10"
+                  className="border-danger/40 text-danger hover:bg-danger/10"
                 >
                   <XCircle className="mr-1 h-3 w-3" />
-                  Cancel Tentative Hold
+                  Cancel hold
                 </Button>
               )}
             </div>
@@ -455,23 +425,21 @@ function ShootCard({
               <Input
                 value={uploadValue}
                 onChange={(event) => onUploadValueChange(shoot.shootId, event.target.value)}
-                placeholder="Paste Google Drive footage link"
+                placeholder="Footage link from Google Drive"
               />
               <Button
                 onClick={() => onUpload(shoot)}
                 disabled={uploading || !uploadValue.trim()}
                 className="sm:w-auto"
               >
-                <Upload className="mr-1.5 h-4 w-4" />
-                Upload Drive Link
+                Save link
               </Button>
             </div>
-            <div className="space-y-2 rounded-md border border-dashed border-border px-3 py-2.5">
-              <p className="text-sm font-medium">Hard Disk Handover</p>
+            <div className="space-y-2">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <Label htmlFor={`handover-to-${shoot.id}`} className="text-xs text-muted-foreground">
-                    Hand over hard disk to
+                    Hard disk goes to
                   </Label>
                   <Select
                     value={selectedHandover?.key ?? ''}
@@ -479,10 +447,10 @@ function ShootCard({
                     disabled={Boolean(confirmedHandover)}
                   >
                     <SelectTrigger id={`handover-to-${shoot.id}`} className="h-9 text-sm">
-                      <SelectValue placeholder="Select the handover recipient" />
+                      <SelectValue placeholder="Choose a person" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="client">Client — {shoot.clientName || 'Unnamed client'}</SelectItem>
+                      <SelectItem value="client">Client, {shoot.clientName || 'Unnamed client'}</SelectItem>
                       {handoverRecipients.map((recipient) => (
                         <SelectItem key={recipient.key} value={recipient.key}>
                           {recipient.name}
@@ -497,11 +465,11 @@ function ShootCard({
                   onClick={() => onConfirmHandover(shoot)}
                   disabled={handingOver || !selectedHandover || Boolean(confirmedHandover)}
                 >
-                  Confirm Handover
+                  Confirm handover
                 </Button>
               </div>
               {confirmedHandover && (
-                <p className="text-xs text-green-600">✅ Hard disk handed to {confirmedHandover.name}</p>
+                <p className="text-xs text-success">Hard disk handed to {confirmedHandover.name}</p>
               )}
             </div>
           </div>
@@ -870,8 +838,8 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
   return (
     <div>
       <PageHeader
-        title="Shoot"
-        description="Production scheduling and shoot management"
+        title="Shoots"
+        description="Schedule, footage and handover"
         actions={
           <div className="flex items-center gap-2">
             {user?.role === 'super_admin' && (
@@ -882,15 +850,17 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
                 Export
               </Button>
             )}
-            <Badge className="bg-amber-500/15 text-amber-600 border-amber-500/30">
-              {pendingUploads} pending uploads
-            </Badge>
-            <div className="flex items-center gap-1.5 ml-2 border-l border-border pl-4">
-              <Label htmlFor="show-all-shoots" className="text-xs font-medium cursor-pointer">Show All</Label>
+            {pendingUploads > 0 && (
+              <span className="text-[13px] text-muted-foreground">
+                {pendingUploads} without footage
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 px-2">
+              <Label htmlFor="show-all-shoots" className="text-xs font-medium cursor-pointer">Show all</Label>
               <input
                 type="checkbox"
                 id="show-all-shoots"
-                className="w-3.5 h-3.5 cursor-pointer accent-blue-600 rounded-sm"
+                className="w-3.5 h-3.5 cursor-pointer accent-info rounded-sm"
                 checked={showAllShoots}
                 onChange={(e) => setShowAllShoots(e.target.checked)}
               />
@@ -902,41 +872,20 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-        <StatCard title="Today's Shoots" value={todaysShoots.length} icon={Camera} onClick={() => openTab('today')} />
-        <StatCard title="Upcoming" value={upcoming.length} icon={Clock} onClick={() => openTab('upcoming')} />
-        <StatCard title="Completed" value={completed.length} icon={CheckCircle} onClick={() => openTab('completed')} />
-        <StatCard title="Total Scheduled" value={shoots.length} icon={Calendar} onClick={() => openTab('calendar')} />
-      </div>
-
       <div ref={tabsRef} className="scroll-mt-6">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
-            <TabsTrigger value="today" className="relative">
-              Today
-              {todaysShoots.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {todaysShoots.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="calendar">Calendar</TabsTrigger>
-            <TabsTrigger value="upcoming" className="relative">
-              Upcoming
-              {upcoming.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {upcoming.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="completed" className="relative">
-              Completed
-              {completed.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {completed.length}
-                </span>
-              )}
-            </TabsTrigger>
+          <TabsList className="flex w-full">
+            {[
+              { value: 'today', label: 'Today', count: todaysShoots.length },
+              { value: 'upcoming', label: 'Upcoming', count: upcoming.length },
+              { value: 'calendar', label: 'Calendar' },
+              { value: 'completed', label: 'Completed', count: completed.length },
+            ].map((t) => (
+              <TabsTrigger key={t.value} value={t.value} className="shrink-0">
+                {t.label}
+                {t.count ? <span className="ml-1.5 tabular-nums text-muted-foreground">{t.count}</span> : null}
+              </TabsTrigger>
+            ))}
           </TabsList>
 
           <TabsContent value="today" className="mt-4">
@@ -965,10 +914,10 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   {detail.clientName}
                   {isSpaceOnlyShoot(detail) && (
-                    <Badge className="bg-sky-500/15 text-sky-600 border-sky-500/30">🏢 Only space</Badge>
+                    <Badge className="bg-info/15 text-info border-info/30">Studio only</Badge>
                   )}
                 </DialogTitle>
-                <DialogDescription>Full shoot details</DialogDescription>
+                <DialogDescription>Shoot details</DialogDescription>
               </DialogHeader>
               <div className="grid grid-cols-2 gap-3 text-sm">
                 {!hideContactInfo && (
@@ -991,7 +940,7 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
                 <div><span className="text-muted-foreground">Assigned:</span> {detail.assignedTo || '-'}</div>
                 <div><span className="text-muted-foreground">Status:</span> <span className="capitalize">{detail.bookingStatus || 'confirmed'}</span></div>
               </div>
-              {detail.bookingStatusNote && <p className="text-sm text-red-500/90 italic font-medium">{detail.bookingStatusNote}</p>}
+              {detail.bookingStatusNote && <p className="text-sm text-danger italic font-medium">{detail.bookingStatusNote}</p>}
               {detail.shootNotes && <p className="text-sm text-muted-foreground">{detail.shootNotes}</p>}
               {/* Reschedule is only offered for shoots that haven't happened yet
                   (footage not uploaded) and are still active. */}
@@ -1007,7 +956,7 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
                     }}
                   >
                     <CalendarClock className="mr-1.5 h-4 w-4" />
-                    Reschedule Shoot
+                    Reschedule
                   </Button>
                 </DialogFooter>
               )}

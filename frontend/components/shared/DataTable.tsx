@@ -45,7 +45,7 @@ export function DataTable<T extends { id: string }>({
   data,
   columns,
   searchKeys,
-  searchPlaceholder = 'Search...',
+  searchPlaceholder = 'Search',
   pageSize = 10,
   onRowClick,
   emptyMessage = 'No records found.',
@@ -113,7 +113,8 @@ export function DataTable<T extends { id: string }>({
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder={searchPlaceholder}
-              className="pl-8 h-9"
+              className="h-9 bg-card pl-8"
+              aria-label={searchPlaceholder}
             />
           </div>
         )}
@@ -121,7 +122,7 @@ export function DataTable<T extends { id: string }>({
       </div>
 
       {/* ── Desktop table (md+) ── */}
-      <div className="table-scroll-wrapper rounded-md border border-border overflow-hidden hidden md:block">
+      <div className="hidden overflow-hidden rounded-lg border bg-card md:block">
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -165,7 +166,11 @@ export function DataTable<T extends { id: string }>({
                   <TableRow
                     key={row.id}
                     onClick={() => onRowClick?.(row)}
-                    className={cn(onRowClick && 'cursor-pointer')}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if (onRowClick && e.key === 'Enter' && e.target === e.currentTarget) onRowClick(row);
+                    }}
+                    className={cn(onRowClick && 'cursor-pointer focus-visible:bg-accent focus-visible:outline-none')}
                   >
                     {columns.map((col) => (
                       <TableCell

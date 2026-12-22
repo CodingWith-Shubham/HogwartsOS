@@ -138,7 +138,7 @@ export default function ClientProfilesPage() {
                 {p.name}
               </p>
               {p.clientStatus === 'VIP' && (
-                <Badge variant="outline" className="border-amber-500 bg-amber-500/10 text-amber-500 text-[10px] px-1.5 py-0">
+                <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning text-[11px] px-1.5 py-0">
                   VIP
                 </Badge>
               )}
@@ -176,7 +176,7 @@ export default function ClientProfilesPage() {
       cell: (p) => {
         const hasNotes = p.editorPreferences && Object.values(p.editorPreferences).some((v) => Boolean(v));
         return hasNotes ? (
-          <Badge variant="secondary" className="bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20 text-xs">
+          <Badge variant="secondary" className="bg-info/15 text-info border border-info/20 text-xs">
             <Scissors className="mr-1 h-3 w-3" /> Available
           </Badge>
         ) : (
@@ -192,9 +192,9 @@ export default function ClientProfilesPage() {
           variant="outline"
           className={
             p.clientStatus === 'VIP'
-              ? 'border-amber-500 bg-amber-500/10 text-amber-500'
+              ? 'border-warning/40 bg-warning/10 text-warning'
               : p.clientStatus === 'Active'
-              ? 'border-green-500 bg-green-500/10 text-green-500'
+              ? 'border-success/40 bg-success/10 text-success'
               : 'border-muted bg-muted/20 text-muted-foreground'
           }
         >
@@ -237,24 +237,17 @@ export default function ClientProfilesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Client Profiles"
-        description="Centralized repository of client information, sales history, and editor preferences"
+        title="Client profiles"
+        description="What each client likes, for whoever works on their project next"
         actions={
           canCreate ? (
             <Button size="sm" onClick={handleCreateNew}>
               <Plus className="mr-1.5 h-4 w-4" />
-              Create Profile
+              Add profile
             </Button>
           ) : undefined
         }
       />
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard title="Total Profiles" value={totalProfiles} icon={Users} />
-        <StatCard title="Active Clients" value={activeProfiles} icon={UserCheck} />
-        <StatCard title="VIP Clients" value={vipProfiles} icon={Sparkles} />
-        <StatCard title="Editor Knowledge" value={withEditorNotes} icon={Scissors} />
-      </div>
 
       <Card className="border-border bg-card">
         <CardContent className="pt-4 space-y-4">
@@ -262,7 +255,7 @@ export default function ClientProfilesPage() {
             <div className="relative w-full sm:w-80">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search by name, email, or phone..."
+                placeholder="Search name, email or phone"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-9"
@@ -271,10 +264,10 @@ export default function ClientProfilesPage() {
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <Select value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger className="w-40">
-                  <SelectValue placeholder="All Statuses" />
+                  <SelectValue placeholder="All" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Statuses</SelectItem>
+                  <SelectItem value="all">All</SelectItem>
                   <SelectItem value="Active">Active</SelectItem>
                   <SelectItem value="VIP">VIP</SelectItem>
                   <SelectItem value="Inactive">Inactive</SelectItem>
@@ -286,12 +279,11 @@ export default function ClientProfilesPage() {
           {loading ? (
             <TableShimmer rows={6} cols={5} />
           ) : profiles.length === 0 ? (
-            <div className="py-12 text-center text-muted-foreground space-y-2 border border-dashed rounded-lg">
-              <Building2 className="mx-auto h-8 w-8 text-muted-foreground/60" />
+            <div className="space-y-2 py-12 text-center text-muted-foreground">
               <p className="font-medium text-sm">No client profiles found.</p>
               {canCreate && (
                 <Button variant="outline" size="sm" onClick={handleCreateNew} className="mt-2">
-                  <Plus className="mr-1.5 h-4 w-4" /> Create First Profile
+                  <Plus className="mr-1.5 h-4 w-4" /> Add the first profile
                 </Button>
               )}
             </div>

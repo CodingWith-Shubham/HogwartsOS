@@ -306,7 +306,7 @@ export function ScheduleShootDialog({
       });
 
       if (conflict) {
-        setConflictError(`⚠️ The set "${conflict.setName || 'Entire Studio'}" is already booked for ${conflict.clientName} from ${conflict.shootStartTime} to ${conflict.shootEndTime}. Please confirm this is intentional before proceeding.`);
+        setConflictError(`The set "${conflict.setName || 'Entire Studio'}" is already booked for ${conflict.clientName} from ${conflict.shootStartTime} to ${conflict.shootEndTime}. Please confirm this is intentional before proceeding.`);
         // Warn but allow going through by clearing conflict if they click again
       }
     }
@@ -552,10 +552,10 @@ export function ScheduleShootDialog({
                 ) : (
                   <div className="grid gap-3">
                     {unscheduledSets.map((set: any) => (
-                      <div key={set.originalIndex} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-md bg-card shadow-sm gap-4">
+                      <div key={set.originalIndex} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-md bg-card gap-4">
                         <div className="space-y-1">
                           <p className="font-medium text-sm text-primary">
-                            🎬 {set.serviceName || 'Service'}
+                            {set.serviceName || 'Service'}
                           </p>
                           <div className="text-xs text-muted-foreground flex flex-wrap gap-x-3 gap-y-1">
                             {set.recordTime && <span>Record: {set.recordTime}</span>}
@@ -596,8 +596,8 @@ export function ScheduleShootDialog({
                     {rescheduleShoot ? 'Rescheduling' : 'Scheduling'}: {(lead?.deliverableSets || (lead as any)?.deliverable_sets)?.[selectedSetIndex]?.serviceName || (rescheduleShoot ? 'Shoot' : 'Service')}
                   </h4>
                   {spaceOnly && (
-                    <div className="rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-300">
-                      🏢 Only space booking — no shoot crew, camera or time window is needed. Just pick the date, studio and member.
+                    <div className="rounded-md border border-info/40 bg-info/10 px-3 py-2 text-xs text-info">
+                      Only space booking — no shoot crew, camera or time window is needed. Just pick the date, studio and member.
                     </div>
                   )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -773,7 +773,7 @@ export function ScheduleShootDialog({
                 </div>
 
                 {conflictError && (
-                  <div className="rounded-md border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
+                  <div className="rounded-md border border-danger/50 bg-danger/10 px-3 py-2 text-sm text-danger">
                     {conflictError}
                   </div>
                 )}

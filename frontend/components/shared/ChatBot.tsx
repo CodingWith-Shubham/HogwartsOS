@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { MessageCircle, X, Send, Sparkles, Loader2 } from "lucide-react";
+import { MessageCircle, X, Send, Loader2 } from "lucide-react";
 import { authFetch } from "@/lib/auth-fetch";
 
 type Message = {
@@ -73,11 +73,10 @@ function TypingIndicator() {
   return (
     <div className="flex items-end gap-2">
       <div
-        className="rounded-2xl rounded-bl-sm px-4 py-3 text-sm max-w-[85%]"
+        className="rounded-lg rounded-bl-sm px-4 py-3 text-sm max-w-[85%]"
         style={{
           background: "hsl(var(--card))",
-          border: "1px solid rgba(99,102,241,0.15)",
-          color: "white",
+          color: "hsl(var(--foreground))",
         }}
       >
         <div className="flex gap-1 items-center h-4">
@@ -101,9 +100,9 @@ function TypingIndicator() {
 // ─── Suggested chips ────────────────────────────────────────────────────────
 
 const SUGGESTED = [
-  "📊 Show dashboard summary",
-  "📅 Today's shoots",
-  "💰 Pending payments",
+  "Show dashboard summary",
+  "Today's shoots",
+  "Pending payments",
 ];
 
 // ─── Main component ─────────────────────────────────────────────────────────
@@ -137,7 +136,7 @@ export default function ChatBot() {
       const greetingMsg: Message = {
         id: `greeting-${Date.now()}`,
         role: "assistant",
-        content: `Hi ${firstName}! 👋 I'm Aria, your CRM assistant for Hogwarts Media.\n\nI can look up clients, payments, shoots, editing tasks, and answer questions about the studio. What can I help you with?`,
+        content: `Hi ${firstName}! I'm Aria, your CRM assistant for Hogwarts Media.\n\nI can look up clients, payments, shoots, editing tasks, and answer questions about the studio. What can I help you with?`,
         timestamp: new Date(),
       };
       setMessages([greetingMsg]);
@@ -184,7 +183,7 @@ export default function ChatBot() {
           content:
             data.message ||
             data.error ||
-            "⚠️ Something went wrong. Please try again.",
+            "Something went wrong. Please try again.",
           timestamp: new Date(),
         };
 
@@ -195,7 +194,7 @@ export default function ChatBot() {
           {
             id: `error-${Date.now()}`,
             role: "assistant",
-            content: "⚠️ Something went wrong. Please try again.",
+            content: "Something went wrong. Please try again.",
             timestamp: new Date(),
           },
         ]);
@@ -225,35 +224,12 @@ export default function ChatBot() {
         id="aria-chatbot-trigger"
         aria-label="Open Aria AI assistant"
         onClick={() => setIsOpen((o) => !o)}
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex items-center justify-center rounded-full transition-transform duration-200 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 focus:ring-offset-[hsl(var(--background))]"
-        style={{
-          width: 56,
-          height: 56,
-          background: "hsl(var(--card))",
-          border: "1.5px solid hsl(var(--theme-accent))",
-          boxShadow: "0 0 20px rgba(99,102,241,0.4)",
-        }}
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex items-center justify-center rounded-full transition-colors hover:bg-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring h-12 w-12 border bg-popover text-foreground shadow-lg"
       >
         {isOpen ? (
-          <X size={22} color="white" />
+          <X size={20} />
         ) : (
-          <>
-            <MessageCircle size={24} color="white" />
-            {/* Notification dot */}
-            {!hasGreeted && (
-              <span
-                className="absolute top-0 right-0 block rounded-full"
-                style={{
-                  width: 10,
-                  height: 10,
-                  background: "hsl(var(--danger))",
-                  border: "2px solid hsl(var(--background))",
-                  top: 2,
-                  right: 2,
-                }}
-              />
-            )}
-          </>
+          <MessageCircle size={20} />
         )}
       </button>
 
@@ -268,36 +244,29 @@ export default function ChatBot() {
             right: "var(--chat-right, 24px)",
             width: "min(384px, calc(100vw - 16px))",
             height: "min(520px, calc(100vh - 112px))",
-            background: "hsl(var(--background))",
-            border: "1px solid rgba(99,102,241,0.3)",
-            borderRadius: 16,
-            boxShadow: "0 25px 50px rgba(0,0,0,0.5)",
-            animation: "aria-slide-up 0.25s cubic-bezier(0.16,1,0.3,1)",
+            background: "hsl(var(--popover))",
+            border: "1px solid hsl(var(--border))",
+            borderRadius: 12,
+            boxShadow: "0 16px 40px rgb(0 0 0 / 0.25)",
+            animation: "aria-slide-up 0.15s cubic-bezier(0.16,1,0.3,1)",
           }}
         >
           {/* Header */}
           <div
             className="flex items-center justify-between px-4 py-3 shrink-0"
-            style={{
-              background: "hsl(var(--card))",
-              borderBottom: "1px solid rgba(99,102,241,0.2)",
-              borderRadius: "16px 16px 0 0",
-            }}
+            style={{ borderBottom: "1px solid hsl(var(--border))" }}
           >
             <div className="flex items-center gap-2">
-              <Sparkles size={18} color="hsl(var(--theme-accent))" />
-              <span className="font-bold text-foreground text-sm">Aria</span>
-              <span className="text-xs" style={{ color: "hsl(var(--success))" }}>
-                ● Online
-              </span>
+              <span className="font-semibold text-foreground text-sm">Aria</span>
+              <span className="text-xs text-muted-foreground">Studio assistant</span>
             </div>
             <button
               id="aria-chat-close"
               aria-label="Close Aria assistant"
               onClick={() => setIsOpen(false)}
-              className="rounded-lg p-1 transition-colors hover:bg-white/10"
+              className="rounded-lg p-1 transition-colors hover:bg-accent"
             >
-              <X size={16} color="rgba(255,255,255,0.7)" />
+              <X size={16} />
             </button>
           </div>
 
@@ -315,16 +284,16 @@ export default function ChatBot() {
                   style={
                     msg.role === "user"
                       ? {
-                          background: "hsl(var(--theme-accent))",
-                          color: "white",
+                          background: "hsl(var(--primary))",
+                          color: "hsl(var(--primary-foreground))",
                           borderRadius: "16px 16px 4px 16px",
                           maxWidth: "80%",
                         }
                       : {
-                          background: "hsl(var(--card))",
+                          background: "hsl(var(--muted))",
                           color: "hsl(var(--foreground))",
                           borderRadius: "16px 16px 16px 4px",
-                          border: "1px solid rgba(99,102,241,0.15)",
+                          border: "1px solid hsl(var(--border))",
                           maxWidth: "85%",
                         }
                   }
@@ -337,7 +306,7 @@ export default function ChatBot() {
                 </div>
                 <span
                   className="text-xs mt-1 px-1"
-                  style={{ color: "rgba(255,255,255,0.35)" }}
+                  style={{ color: "hsl(var(--muted-foreground))" }}
                 >
                   {formatTime(msg.timestamp)}
                 </span>
@@ -356,20 +325,7 @@ export default function ChatBot() {
                   key={chip}
                   onClick={() => sendMessage(chip)}
                   disabled={isLoading}
-                  className="text-xs px-3 py-1.5 rounded-full transition-colors disabled:opacity-50"
-                  style={{
-                    border: "1px solid rgba(99,102,241,0.4)",
-                    color: "rgba(255,255,255,0.75)",
-                    background: "transparent",
-                  }}
-                  onMouseEnter={(e) => {
-                    (e.currentTarget as HTMLButtonElement).style.background =
-                      "rgba(99,102,241,0.15)";
-                  }}
-                  onMouseLeave={(e) => {
-                    (e.currentTarget as HTMLButtonElement).style.background =
-                      "transparent";
-                  }}
+                  className="text-xs px-3 py-1.5 rounded-md border border-input transition-colors hover:bg-accent disabled:opacity-50"
                 >
                   {chip}
                 </button>
@@ -380,7 +336,7 @@ export default function ChatBot() {
           {/* Input area */}
           <div
             className="flex items-center gap-2 px-3 py-3 shrink-0"
-            style={{ borderTop: "1px solid rgba(99,102,241,0.2)" }}
+            style={{ borderTop: "1px solid hsl(var(--border))" }}
           >
             <input
               ref={inputRef}
@@ -390,11 +346,11 @@ export default function ChatBot() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={isLoading}
-              placeholder="Ask Aria anything..."
-              className="flex-1 bg-transparent text-sm text-foreground placeholder-muted-foreground outline-none rounded-xl px-3 py-2.5 disabled:opacity-50"
+              placeholder="Ask about a client, shoot or payment"
+              className="flex-1 bg-transparent text-sm text-foreground placeholder-muted-foreground outline-none rounded-lg px-3 py-2.5 disabled:opacity-50"
               style={{
-                background: "hsl(var(--card))",
-                border: "1px solid rgba(99,102,241,0.3)",
+                background: "transparent",
+                border: "1px solid hsl(var(--input))",
               }}
             />
             <button
@@ -402,18 +358,19 @@ export default function ChatBot() {
               onClick={() => sendMessage(input)}
               disabled={isLoading || !input.trim()}
               aria-label="Send message to Aria"
-              className="flex items-center justify-center rounded-xl transition-opacity disabled:opacity-40"
+              className="flex items-center justify-center rounded-lg transition-opacity disabled:opacity-40"
               style={{
-                background: "hsl(var(--theme-accent))",
+                background: "hsl(var(--primary))",
+                color: "hsl(var(--primary-foreground))",
                 padding: 10,
                 minWidth: 40,
                 minHeight: 40,
               }}
             >
               {isLoading ? (
-                <Loader2 size={16} color="white" className="animate-spin" />
+                <Loader2 size={16} className="animate-spin" />
               ) : (
-                <Send size={16} color="white" />
+                <Send size={16} />
               )}
             </button>
           </div>

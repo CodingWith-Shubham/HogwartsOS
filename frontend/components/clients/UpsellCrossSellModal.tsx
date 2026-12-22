@@ -14,14 +14,12 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
-import { Lock, Loader2, TrendingUp, Shuffle, ShoppingCart } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { SALE_TYPES, type SaleType } from '@/lib/stages';
 import { authFetch } from '@/lib/auth-fetch';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import type { Lead } from '@/lib/sheets/types';
-
-export type UpsellCrossSellType = 'upsell' | 'crosssell' | 'newsale';
 
 /**
  * Services offered for upsell / cross-sell deals (multi-select).
@@ -49,50 +47,23 @@ export const detectEditingOnly = (services: string[]): boolean =>
   services.length > 0 &&
   services.every((s) => EDITING_ONLY_MARKERS.some((m) => s.trim().toLowerCase().includes(m)));
 
-const TYPE_META: Record<
-  UpsellCrossSellType,
-  { title: string; verb: string; description: string; icon: typeof TrendingUp; iconClass: string; buttonClass: string }
-> = {
-  upsell: {
-    title: 'Initiate Upsell',
-    verb: 'Initiating',
-    description: 'Sell a bigger or add-on version of what this client already bought. The original client record and history stay untouched.',
-    icon: TrendingUp,
-    iconClass: 'text-amber-500',
-    buttonClass: 'bg-amber-600 hover:bg-amber-700 text-white',
-  },
-  crosssell: {
-    title: 'Initiate Cross-Sell',
-    verb: 'Initiating',
-    description: 'Sell a COMPLETELY DIFFERENT service category to this client. The original client record and history stay untouched.',
-    icon: Shuffle,
-    iconClass: 'text-sky-500',
-    buttonClass: 'bg-sky-600 hover:bg-sky-700 text-white',
-  },
-  newsale: {
-    title: 'Initiate New Sale',
-    verb: 'Initiating',
-    description: 'Sell a new service to an existing client. Follows the same pipeline as a new client.',
-    icon: ShoppingCart,
-    iconClass: 'text-green-500',
-    buttonClass: 'bg-green-600 hover:bg-green-700 text-white',
-  },
-};
-
 interface UpsellCrossSellModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Fixed client. Leave null to let the user pick from `clients`. */
   client: Lead | null;
-  type: UpsellCrossSellType;
+  clients?: Lead[];
   salesMembers: string[];
   onSuccess: () => void;
 }
 
-export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMembers, onSuccess }: UpsellCrossSellModalProps) {
+export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, clients = [], salesMembers, onSuccess }: UpsellCrossSellModalProps) {
+  const [type, setType] = useState<SaleType>('upsell');
+  const [clientId, setClientId] = useState('');
+  const client = fixedClient ?? clients.find((c) => c.leadId === clientId) ?? null;
   const [services, setServices] = useState<string[]>([]);
   const [assignedTo, setAssignedTo] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [cost, setCost] = useState('');
 
   const toggleService = (service: string) => {
     setServices((prev) => prev.includes(service) ? prev.filter((s) => s !== service) : [...prev, service]);
@@ -101,6 +72,8 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
   const resetForm = () => {
     setServices([]);
     setAssignedTo('');
+    setClientId('');
+    setType('upsell');
   };
 
   const handleOpenChange = (next: boolean) => {
@@ -108,13 +81,9 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
     onOpenChange(next);
   };
 
-  if (!client) return null;
-
-  const meta = TYPE_META[type];
-  const Icon = meta.icon;
-
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!client) return;
     if (services.length === 0) {
       toast.error('Select at least one service');
       return;
@@ -143,15 +112,15 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
 
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(payload.error || `Failed to initiate ${type}`);
+        throw new Error(payload.error || 'The sale could not be created');
       }
 
-      toast.success(type === 'crosssell' ? 'Cross-sell initiated successfully!' : type === 'newsale' ? 'New sale initiated successfully!' : 'Upsell initiated successfully!');
+      toast.success(`${SALE_TYPES[type].label} created for ${client.name}`);
       handleOpenChange(false);
       onSuccess();
     } catch (error) {
       console.error(error);
-      toast.error(error instanceof Error ? error.message : `Failed to initiate ${type}`);
+      toast.error(error instanceof Error ? error.message : 'The sale could not be created');
     } finally {
       setSubmitting(false);
     }
@@ -161,40 +130,57 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md overflow-y-auto max-h-[90vh]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Icon className={cn('h-5 w-5', meta.iconClass)} />
-            {meta.title} for {client.name}
-          </DialogTitle>
-          <DialogDescription>{meta.description}</DialogDescription>
+          <DialogTitle>{fixedClient ? `New sale to ${fixedClient.name}` : 'New sale'}</DialogTitle>
+          <DialogDescription>
+            It follows the same steps as a new lead. The client&apos;s earlier projects stay as they are.
+          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
-          {/* Read-only inherited fields */}
-          <div className="space-y-3 bg-secondary/30 p-3 rounded-md border border-border">
-            <div className="space-y-1">
-              <Label className="flex items-center gap-1.5 text-muted-foreground">
-                <Lock className="h-3 w-3" /> Client Name
-              </Label>
-              <Input value={client.name} readOnly className="bg-muted text-muted-foreground focus-visible:ring-0" />
+          {!fixedClient && (
+            <div className="space-y-2">
+              <Label htmlFor="saleClient">Client</Label>
+              <Select value={clientId} onValueChange={setClientId}>
+                <SelectTrigger id="saleClient">
+                  <SelectValue placeholder="Choose a client" />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  {clients.map((c) => (
+                    <SelectItem key={c.leadId} value={c.leadId}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            <div className="space-y-1">
-              <Label className="flex items-center gap-1.5 text-muted-foreground">
-                <Lock className="h-3 w-3" /> Contact Number
-              </Label>
-              <Input value={client.phoneNumber} readOnly className="bg-muted text-muted-foreground focus-visible:ring-0" />
+          )}
+
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium">What kind of sale is it?</legend>
+            <div className="divide-y rounded-md border">
+              {(Object.keys(SALE_TYPES) as SaleType[]).map((t) => (
+                <label key={t} className={cn('flex cursor-pointer gap-3 px-3 py-2.5', type === t && 'bg-accent')}>
+                  <input
+                    type="radio"
+                    name="saleType"
+                    value={t}
+                    checked={type === t}
+                    onChange={() => setType(t)}
+                    className="mt-1 accent-foreground"
+                  />
+                  <span>
+                    <span className="block font-medium">{SALE_TYPES[t].label}</span>
+                    <span className="block text-[13px] text-muted-foreground">{SALE_TYPES[t].description}</span>
+                  </span>
+                </label>
+              ))}
             </div>
-            <div className="space-y-1">
-              <Label className="flex items-center gap-1.5 text-muted-foreground">
-                <Lock className="h-3 w-3" /> Email
-              </Label>
-              <Input value={client.clientEmail || '—'} readOnly className="bg-muted text-muted-foreground focus-visible:ring-0" />
-            </div>
-          </div>
+          </fieldset>
 
           {/* Multi-select services */}
           <div className="space-y-2">
             <Label>
-              Services <span className="text-red-500">*</span>
+              Services
             </Label>
             <div className="flex flex-wrap gap-2">
               {UPSELL_SERVICE_OPTIONS.map((service) => {
@@ -203,16 +189,13 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
                   <button
                     key={service}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => toggleService(service)}
                     className={cn(
                       'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                         selected
-                          ? type === 'crosssell'
-                            ? 'border-sky-500 bg-sky-500/15 text-sky-600'
-                            : type === 'newsale'
-                            ? 'border-green-500 bg-green-500/15 text-green-600'
-                            : 'border-amber-500 bg-amber-500/15 text-amber-600'
-                          : 'border-border bg-secondary/40 text-muted-foreground hover:bg-secondary'
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-input text-muted-foreground hover:text-foreground'
                     )}
                   >
                     {service}
@@ -220,16 +203,13 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
                 );
               })}
             </div>
-            {services.length === 0 && (
-              <p className="text-xs text-muted-foreground">Select one or more services for this deal.</p>
-            )}
-          </div>
+                      </div>
 
           <div className="space-y-2">
-            <Label htmlFor="assignTo">Assigned To <span className="text-red-500">*</span></Label>
+            <Label htmlFor="assignTo">Sales rep</Label>
             <Select value={assignedTo} onValueChange={setAssignedTo} required>
               <SelectTrigger id="assignTo">
-                <SelectValue placeholder="Select sales rep" />
+                <SelectValue placeholder="Choose a rep" />
               </SelectTrigger>
               <SelectContent>
                 {salesMembers.map((member) => (
@@ -242,29 +222,27 @@ export function UpsellCrossSellModal({ open, onOpenChange, client, type, salesMe
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="cost">Cost in ₹ <span className="text-red-500">*</span></Label>
+            <Label htmlFor="cost">Price in ₹</Label>
             <Input id="cost" name="cost" type="number" min="0" step="0.01" placeholder="0" required />
           </div>
 
-
-
           <div className="space-y-2">
             <Label htmlFor="notes">Notes</Label>
-            <Textarea id="notes" name="notes" placeholder="Any context for this deal..." className="min-h-[80px]" />
+            <Textarea id="notes" name="notes" placeholder="Anything the team should know" className="min-h-[80px]" />
           </div>
 
           <DialogFooter className="pt-4">
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting || !assignedTo || services.length === 0} className={meta.buttonClass}>
+            <Button type="submit" disabled={submitting || !client || !assignedTo || services.length === 0}>
               {submitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  {meta.verb}...
+                  Creating sale
                 </>
               ) : (
-                meta.title
+                'Create sale'
               )}
             </Button>
           </DialogFooter>

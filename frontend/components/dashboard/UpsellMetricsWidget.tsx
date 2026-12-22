@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip, Legend } from 'recharts';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, XAxis, YAxis, Tooltip, Legend } from 'recharts';
 import { formatINR } from '@/lib/formatter';
 import { authFetch } from '@/lib/auth-fetch';
 import { Loader2 } from 'lucide-react';
@@ -58,42 +58,29 @@ export function UpsellMetricsWidget() {
   }
 
   return (
-    <Card className="w-full">
+    <Card>
       <CardHeader>
-        <CardTitle>Upsell Overview</CardTitle>
+        <CardTitle>New leads and upsells by month</CardTitle>
+        <p className="text-muted-foreground">
+          Upsells brought in {formatINR(metrics.revenueFromUpsells)}, {metrics.upsellRevenuePercentage}% of all revenue.
+        </p>
       </CardHeader>
       <CardContent>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <div className="flex flex-col">
-            <span className="text-sm text-muted-foreground">Total Upsells</span>
-            <span className="text-2xl font-bold">{metrics.totalUpsells}</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm text-muted-foreground">Upsell %</span>
-            <span className="text-2xl font-bold">{metrics.upsellPercentage}%</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm text-muted-foreground">Upsell Revenue</span>
-            <span className="text-2xl font-bold">{formatINR(metrics.revenueFromUpsells)}</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm text-muted-foreground">Rev % of Total</span>
-            <span className="text-2xl font-bold">{metrics.upsellRevenuePercentage}%</span>
-          </div>
-        </div>
-
-        <div className="h-[300px] w-full">
+        <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={metrics.monthlyBreakdown}>
+            <BarChart data={metrics.monthlyBreakdown} barGap={2}>
+              <CartesianGrid stroke="hsl(var(--border))" vertical={false} />
               <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
-              <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
+              <YAxis width={32} allowDecimals={false} stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
               <Tooltip
-                contentStyle={{ backgroundColor: 'hsl(var(--card))', borderRadius: '8px', border: '1px solid hsl(var(--border))' }}
-                cursor={{ fill: 'hsl(var(--muted))' }}
+                contentStyle={{ backgroundColor: 'hsl(var(--popover))', borderRadius: 8, border: '1px solid hsl(var(--border))', fontSize: 13 }}
+                labelStyle={{ color: 'hsl(var(--foreground))' }}
+                itemStyle={{ color: 'hsl(var(--foreground))' }}
+                cursor={{ fill: 'hsl(var(--accent))' }}
               />
-              <Legend />
-              <Bar dataKey="leads" name="New Leads" fill="hsl(var(--theme-accent))" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="upsells" name="Upsells" fill="hsl(var(--theme-warning))" radius={[4, 4, 0, 0]} />
+              <Legend formatter={(value) => <span className="text-[13px] text-foreground">{value}</span>} />
+              <Bar dataKey="leads" name="New leads" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} maxBarSize={28} />
+              <Bar dataKey="upsells" name="Upsells" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} maxBarSize={28} />
             </BarChart>
           </ResponsiveContainer>
         </div>

@@ -1,6 +1,5 @@
 import './globals.css';
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
 import { Toaster } from '@/components/ui/sonner';
 import { AuthProvider } from '@/lib/auth-context';
 import { PWAInstallPrompt } from '@/components/shared/PWAInstallPrompt';
@@ -8,7 +7,15 @@ import { ThemeProvider } from '@/components/shared/ThemeProvider';
 import maintenanceData from '../maintenance.json';
 import { MaintenanceScreen } from '@/components/shared/MaintenanceScreen';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' });
+// Loaded by the browser so builds never depend on reaching Google Fonts.
+const fonts = (
+  <>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+    {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..600&display=swap" />
+  </>
+);
 
 export const metadata: Metadata = {
   title: 'Hogwarts Media & Studios — Production CRM',
@@ -36,7 +43,8 @@ export default function RootLayout({
 }) {
   if (maintenanceData.isMaintenance) {
     return (
-      <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <html lang="en" suppressHydrationWarning>
+        <head>{fonts}</head>
         <body className="font-sans antialiased min-h-screen bg-background text-foreground flex items-center justify-center">
           <MaintenanceScreen reason={maintenanceData.reason} />
         </body>
@@ -45,8 +53,9 @@ export default function RootLayout({
   }
 
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
+        {fonts}
         {/* Service Worker Registration */}
         <script
           dangerouslySetInnerHTML={{

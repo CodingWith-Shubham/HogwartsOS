@@ -26,13 +26,13 @@ type EditingTask = {
 };
 
 const statusClass: Record<string, string> = {
-  Assigned: 'border-blue-500/40 bg-blue-500/15 text-blue-600',
-  'In Progress': 'border-yellow-500/40 bg-yellow-500/15 text-yellow-600',
-  'Draft Sent': 'border-purple-500/40 bg-purple-500/15 text-purple-600',
-  'Correction Requested': 'border-red-500/40 bg-red-500/15 text-red-600',
-  'In Revision': 'border-orange-500/40 bg-orange-500/15 text-orange-600',
-  'Pending Segregation': 'border-blue-400/50 bg-blue-500/15 text-blue-500',
-  Delivered: 'border-green-500/40 bg-green-500/15 text-green-600',
+  Assigned: 'border-info/40 bg-info/15 text-info',
+  'In Progress': 'border-warning/40 bg-warning/15 text-warning',
+  'Draft Sent': 'border-info/40 bg-info/15 text-info',
+  'Correction Requested': 'border-danger/40 bg-danger/15 text-danger',
+  'In Revision': 'border-warning/40 bg-warning/15 text-warning',
+  'Pending Segregation': 'border-info/50 bg-info/15 text-info',
+  Delivered: 'border-success/40 bg-success/15 text-success',
 };
 
 export function EditorSummaryDashboard() {
@@ -115,43 +115,43 @@ export function EditorSummaryDashboard() {
           title="Total Active Tasks" 
           value={stats.totalActive} 
           icon={Scissors} 
-          className="bg-gradient-to-br from-indigo-500/10 to-purple-500/10 border-indigo-500/20"
+          className="border-info/20"
         />
         <StatCard 
           title="Newly Assigned" 
           value={stats.assigned} 
           icon={Clock} 
-          className="bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border-blue-500/20"
+          className="border-info/20"
         />
         <StatCard 
           title="In Progress" 
           value={stats.inProgress} 
           icon={RefreshCcw} 
-          className="bg-gradient-to-br from-amber-500/10 to-yellow-500/10 border-amber-500/20"
+          className="border-warning/20"
         />
         <StatCard 
           title="Corrections & Revisions" 
           value={stats.corrections + stats.revisions} 
           icon={AlertTriangle} 
-          className="bg-gradient-to-br from-rose-500/10 to-red-500/10 border-rose-500/20"
+          className="border-danger/20"
         />
         <StatCard 
           title="Pending Segregation" 
           value={stats.pendingSegregation} 
           icon={AlertTriangle} 
-          className="bg-gradient-to-br from-orange-500/10 to-amber-500/10 border-orange-500/20"
+          className="border-warning/20"
         />
         <StatCard 
           title="Completed" 
           value={stats.delivered} 
           icon={CheckCircle} 
-          className="bg-gradient-to-br from-emerald-500/10 to-green-500/10 border-emerald-500/20"
+          className="border-success/20"
         />
       </div>
 
       <div className="mt-8">
         <h3 className="text-lg font-semibold mb-4 flex items-center">
-          <Scissors className="mr-2 h-5 w-5 text-indigo-500" />
+          <Scissors className="mr-2 h-5 w-5 text-info" />
           Active Tasks Highlights
         </h3>
         {tasks.filter(t => !['Delivered', 'Client Satisfied', 'Completed'].includes(t.status)).length === 0 ? (
@@ -163,12 +163,12 @@ export function EditorSummaryDashboard() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {tasks.filter(t => !['Delivered', 'Client Satisfied', 'Completed'].includes(t.status)).slice(0, 9).map(task => (
-              <Card key={task.task_id} className="overflow-hidden border-border/60 shadow-sm hover:shadow-md transition-shadow">
-                <div className="h-1 w-full bg-gradient-to-r from-indigo-500 to-purple-500" />
+              <Card key={task.task_id} className="overflow-hidden border-border/60 transition-shadow">
+                <div className="h-1 w-full" />
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start mb-2">
                     <h4 className="font-semibold text-sm truncate pr-2">{task.task_label || task.client_name}</h4>
-                    <Badge className={cn('text-[10px] uppercase shadow-sm', statusClass[task.status] || 'bg-secondary text-foreground')}>
+                    <Badge className={cn('text-[11px]  ', statusClass[task.status] || 'bg-secondary text-foreground')}>
                       {task.status}
                     </Badge>
                   </div>
@@ -176,12 +176,12 @@ export function EditorSummaryDashboard() {
                   
                   <div className="flex gap-2">
                     {parseInt(task.revision_count || '0') > 0 && (
-                      <Badge variant="outline" className="text-[10px] border-orange-500/30 text-orange-600 bg-orange-500/10">
+                      <Badge variant="outline" className="text-[11px] border-warning/30 text-warning bg-warning/10">
                         {task.revision_count} Revisions
                       </Badge>
                     )}
                     {parseInt(task.correction_count || '0') > 0 && (
-                      <Badge variant="outline" className="text-[10px] border-red-500/30 text-red-600 bg-red-500/10">
+                      <Badge variant="outline" className="text-[11px] border-danger/30 text-danger bg-danger/10">
                         {task.correction_count} Corrections
                       </Badge>
                     )}

@@ -23,7 +23,7 @@ export function PaymentStatusIndicator({ lead, className }: PaymentStatusIndicat
   if (isPaymentVerified(lead)) {
     return (
       <span className={cn('inline-flex flex-wrap items-center gap-1.5', className)}>
-        <span className="inline-flex items-center gap-1 rounded-full border border-green-500/40 bg-green-500/15 px-2 py-0.5 text-[11px] font-medium text-green-600">
+        <span className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
           <CheckCircle2 className="h-3 w-3" />
           Payment Verified
         </span>
@@ -33,7 +33,7 @@ export function PaymentStatusIndicator({ lead, className }: PaymentStatusIndicat
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-[11px] font-medium text-green-700 hover:bg-green-500/20 transition-colors"
+            className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success hover:bg-success/20 transition-colors"
           >
             View SS
             <ExternalLink className="h-3 w-3 opacity-70" />
@@ -52,7 +52,7 @@ export function PaymentStatusIndicator({ lead, className }: PaymentStatusIndicat
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            'inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 hover:bg-amber-500/25 transition-colors',
+            'inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning hover:bg-warning/25 transition-colors',
             className
           )}
         >
@@ -66,7 +66,7 @@ export function PaymentStatusIndicator({ lead, className }: PaymentStatusIndicat
     return (
       <span
         className={cn(
-          'inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600',
+          'inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning',
           className
         )}
       >
@@ -81,7 +81,7 @@ export function PaymentStatusIndicator({ lead, className }: PaymentStatusIndicat
     status === PAYMENT_STATUS.LINK_SENT_LEGACY
   ) {
     return (
-      <p className={cn('text-[11px] font-medium text-blue-500', className)}>
+      <p className={cn('text-[11px] font-medium text-info', className)}>
         Link Sent
       </p>
     );

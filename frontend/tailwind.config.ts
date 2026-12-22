@@ -9,10 +9,8 @@ const config: Config = {
   ],
   theme: {
     extend: {
-      backgroundImage: {
-        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
-        'gradient-conic':
-          'conic-gradient(from 180deg at 50% 50%, var(--tw-gradient-stops))',
+      fontFamily: {
+        sans: ['"Hanken Grotesk"', '"Segoe UI"', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
         lg: 'var(--radius)',
@@ -22,13 +20,10 @@ const config: Config = {
       colors: {
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',
-        'bg-primary': 'hsl(var(--bg-primary))',
-        'bg-secondary': 'hsl(var(--bg-secondary))',
-        'bg-elevated': 'hsl(var(--bg-elevated))',
-        'text-primary': 'hsl(var(--text-primary))',
-        'text-secondary': 'hsl(var(--text-secondary))',
-        'theme-accent': 'hsl(var(--accent))',
-        'theme-accent-hover': 'hsl(var(--accent-hover))',
+        sidebar: 'hsl(var(--sidebar))',
+        'theme-accent': 'hsl(var(--theme-accent))',
+        'theme-warning': 'hsl(var(--theme-warning))',
+        info: 'hsl(var(--info))',
         success: 'hsl(var(--success))',
         warning: 'hsl(var(--warning))',
         danger: 'hsl(var(--danger))',

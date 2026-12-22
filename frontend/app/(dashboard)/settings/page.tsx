@@ -3,6 +3,7 @@
 import { authFetch } from '@/lib/auth-fetch';
 
 import { useState, useEffect, useCallback } from 'react';
+import { FilterChips } from '@/components/shared/FilterChips';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -44,7 +45,7 @@ const OrgChart = dynamic(() => import('@/components/settings/OrgChart').then((mo
 export default function SettingsPage() {
   const { user } = useAuth();
 
-  // User Management List States
+  // Team List States
   const [employees, setEmployees] = useState<any[]>([]);
   const [employeesLoading, setEmployeesLoading] = useState(false);
   const [userViewMode, setUserViewMode] = useState<'table' | 'tree'>('table');
@@ -222,7 +223,7 @@ export default function SettingsPage() {
   const employeeColumns: Column<any>[] = [
     {
       key: 'name',
-      header: 'Employee Name',
+      header: 'Name',
       sortable: true,
       sortValue: (emp) => emp.name,
       cell: (emp) => (
@@ -242,15 +243,15 @@ export default function SettingsPage() {
     {
       key: 'username',
       header: 'Username',
-      cell: (emp) => <span className="text-xs font-mono">{emp.username}</span>,
+      cell: (emp) => <span className="">{emp.username}</span>,
     },
     {
       key: 'email',
-      header: 'Email / Phone',
+      header: 'Contact',
       cell: (emp) => (
         <div>
-          <p className="text-xs">{emp.email}</p>
-          {emp.phone && <p className="text-[11px] text-muted-foreground">{emp.phone}</p>}
+          <p>{emp.email}</p>
+          {emp.phone && <p className="text-[13px] text-muted-foreground">{emp.phone}</p>}
         </div>
       ),
     },
@@ -258,8 +259,8 @@ export default function SettingsPage() {
       key: 'role',
       header: 'Role',
       cell: (emp) => (
-        <span className="inline-block text-[11px] uppercase tracking-wider bg-secondary/80 border border-border px-2 py-0.5 rounded-full font-medium">
-          {emp.role}
+        <span className="capitalize">
+          {emp.role?.replace('_', ' ')}
         </span>
       ),
     },
@@ -267,21 +268,21 @@ export default function SettingsPage() {
       key: 'status',
       header: 'Status',
       cell: (emp) => (
-        <span className={`inline-block text-[11px] uppercase tracking-wider border px-2 py-0.5 rounded-full font-medium ${emp.isActive !== false ? 'bg-green-500/10 text-green-600 border-green-500/20' : 'bg-red-500/10 text-red-600 border-red-500/20'}`}>
+        <span className={`inline-block text-xs border px-2 py-0.5 rounded-full font-medium ${emp.isActive !== false ? 'bg-success/10 text-success border-success/20' : 'bg-danger/10 text-danger border-danger/20'}`}>
           {emp.isActive !== false ? 'Active' : 'Inactive'}
         </span>
       ),
     },
     {
       key: 'actions',
-      header: 'Actions',
+      header: '',
       cell: (emp) => (
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" onClick={() => handleEditEmployee(emp)} title="Edit Employee">
+          <Button variant="ghost" size="icon" onClick={() => handleEditEmployee(emp)} aria-label="Edit">
             <Edit className="h-4 w-4 text-muted-foreground hover:text-foreground" />
           </Button>
-          <Button variant="ghost" size="icon" onClick={() => confirmDeleteEmployee(emp.id || emp._id, emp.name)} title="Delete Employee">
-            <Trash2 className="h-4 w-4 text-red-500/70 hover:text-red-500" />
+          <Button variant="ghost" size="icon" onClick={() => confirmDeleteEmployee(emp.id || emp._id, emp.name)} aria-label="Delete">
+            <Trash2 className="h-4 w-4 text-danger hover:text-danger" />
           </Button>
         </div>
       ),
@@ -289,55 +290,30 @@ export default function SettingsPage() {
   ];
 
   const ProfileDetailsCard = () => (
-    <Card className="border border-border/80 bg-card/40 backdrop-blur-md shadow-lg">
-      <CardHeader className="text-center">
-        <CardTitle className="text-lg">Profile Details</CardTitle>
-        <CardDescription>View your current credentials and designations.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6 text-sm">
+    <Card>
+      <CardContent className="p-5">
         <div className="flex items-center gap-4">
-          <Avatar className="h-16 w-16 border border-border shadow-sm">
-            <AvatarFallback className="bg-secondary text-foreground text-xl font-semibold">
-              {user?.initials || 'U'}
-            </AvatarFallback>
+          <Avatar className="h-12 w-12">
+            <AvatarFallback className="bg-secondary font-medium">{user?.initials || 'U'}</AvatarFallback>
           </Avatar>
-          <div className="space-y-1">
-            <p className="font-bold text-lg text-foreground">{user?.name || 'User'}</p>
-            <p className="text-sm text-muted-foreground">{user?.designation || 'Hogwarts Staff'}</p>
-            <div className="inline-block text-[11px] font-semibold uppercase tracking-wider bg-secondary border border-border text-foreground rounded-full px-2.5 py-0.5 mt-1 capitalize shadow-sm">
-              {user?.role}
+          <div>
+            <p className="text-lg font-semibold">{user?.name || 'User'}</p>
+            <p className="text-muted-foreground">{user?.designation || 'Hogwarts Media'}</p>
+          </div>
+        </div>
+        <dl className="mt-6 divide-y border-t">
+          {[
+            ['Email', user?.email],
+            ['Username', user?.username],
+            ['Phone', user?.phone],
+            ['Role', user?.role?.replace('_', ' ')],
+          ].map(([label, value]) => (
+            <div key={label} className="grid grid-cols-[8rem_1fr] gap-4 py-3 last:pb-0">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className={label === 'Role' ? 'capitalize' : 'break-words'}>{value || 'Not set'}</dd>
             </div>
-          </div>
-        </div>
-
-        <Separator className="my-4" />
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-          <div className="space-y-1 bg-secondary/10 p-3 rounded-lg border border-border/40 md:col-span-2">
-            <span className="text-xs text-muted-foreground block uppercase font-semibold tracking-wider">Full Name</span>
-            <span className="font-semibold text-foreground text-base">{user?.name || '—'}</span>
-          </div>
-
-          <div className="space-y-1 bg-secondary/10 p-3 rounded-lg border border-border/40">
-            <span className="text-xs text-muted-foreground block uppercase font-semibold tracking-wider">Username</span>
-            <span className="font-semibold text-foreground">{user?.username}</span>
-          </div>
-
-          <div className="space-y-1 bg-secondary/10 p-3 rounded-lg border border-border/40">
-            <span className="text-xs text-muted-foreground block uppercase font-semibold tracking-wider">Email Address</span>
-            <span className="font-semibold text-foreground">{user?.email}</span>
-          </div>
-
-          <div className="space-y-1 bg-secondary/10 p-3 rounded-lg border border-border/40">
-            <span className="text-xs text-muted-foreground block uppercase font-semibold tracking-wider">Contact Number</span>
-            <span className="font-semibold text-foreground">{user?.phone || '—'}</span>
-          </div>
-
-          <div className="space-y-1 bg-secondary/10 p-3 rounded-lg border border-border/40">
-            <span className="text-xs text-muted-foreground block uppercase font-semibold tracking-wider">Designation</span>
-            <span className="font-semibold text-foreground">{user?.designation || '—'}</span>
-          </div>
-        </div>
+          ))}
+        </dl>
       </CardContent>
     </Card>
   );
@@ -346,12 +322,12 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        description="Account details and profile information"
+        description="Your account and the team"
         actions={
           isManager && (
             <Button size="sm" onClick={handleAddEmployee}>
               <UserPlus className="mr-1.5 h-4 w-4" />
-              Add Employee
+              Add person
             </Button>
           )
         }
@@ -361,15 +337,7 @@ export default function SettingsPage() {
         {!isManager ? (
           // Non-manager View: READ-ONLY Form with Manager Notification
           <div className="space-y-6">
-            <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-4 text-amber-600 flex items-start gap-3">
-              <Info className="h-5 w-5 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <h4 className="font-semibold text-sm">Read-Only Profile View</h4>
-                <p className="text-xs text-amber-600/90 mt-1">
-                  Non-manager roles cannot edit account details directly. If you need to change your email, username, or login credentials, please request your manager to do so.
-                </p>
-              </div>
-            </div>
+            <p className="text-muted-foreground">To change any of this, ask your manager.</p>
 
             <ProfileDetailsCard />
           </div>
@@ -377,8 +345,8 @@ export default function SettingsPage() {
           // Manager View: TABS Layout with clean Profile card + User Management list
           <Tabs defaultValue="profile" className="w-full">
             <TabsList className="mb-4">
-              <TabsTrigger value="profile">My Profile</TabsTrigger>
-              <TabsTrigger value="users">User Management</TabsTrigger>
+              <TabsTrigger value="profile">Your profile</TabsTrigger>
+              <TabsTrigger value="users">Team</TabsTrigger>
             </TabsList>
 
             <TabsContent value="profile">
@@ -392,30 +360,22 @@ export default function SettingsPage() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="flex justify-between items-center">
-                    <h3 className="text-lg font-medium">Organization</h3>
-                    <div className="flex bg-secondary/80 p-1 rounded-lg border border-border">
-                      <button
-                        onClick={() => setUserViewMode('table')}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${userViewMode === 'table' ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        List View
-                      </button>
-                      <button
-                        onClick={() => setUserViewMode('tree')}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${userViewMode === 'tree' ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        Org Chart
-                      </button>
-                    </div>
-                  </div>
+                  <FilterChips
+                    label="View"
+                    value={userViewMode}
+                    onChange={setUserViewMode}
+                    options={[
+                      { value: 'table', label: 'List' },
+                      { value: 'tree', label: 'Org chart' },
+                    ]}
+                  />
                   
                   {userViewMode === 'table' ? (
                     <DataTable
                       data={employees}
                       columns={employeeColumns}
                       searchKeys={['name', 'email', 'username', 'role']}
-                      searchPlaceholder="Search employees..."
+                      searchPlaceholder="Search name, email or role"
                     />
                   ) : (
                     <OrgChart employees={employees} />
@@ -431,14 +391,14 @@ export default function SettingsPage() {
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="w-full sm:max-w-md overflow-y-auto">
           <SheetHeader>
-            <SheetTitle>{editingEmployee ? 'Edit Employee details' : 'Add New Employee'}</SheetTitle>
+            <SheetTitle>{editingEmployee ? 'Edit person' : 'Add person'}</SheetTitle>
             <SheetDescription>
-              {editingEmployee ? 'Update account configurations and designations in Google Sheets.' : 'Create a new employee profile to access the CRM portal.'}
+              {editingEmployee ? 'Change their details, role or access.' : 'They can sign in as soon as you save.'}
             </SheetDescription>
           </SheetHeader>
           <form onSubmit={handleEmployeeSubmit} className="space-y-4 mt-6">
             <div className="space-y-2">
-              <Label htmlFor="empName">Full Name</Label>
+              <Label htmlFor="empName">Full name</Label>
               <Input
                 id="empName"
                 value={empName}
@@ -447,7 +407,7 @@ export default function SettingsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="empEmail">Email Address</Label>
+              <Label htmlFor="empEmail">Email</Label>
               <Input
                 id="empEmail"
                 type="email"
@@ -457,7 +417,7 @@ export default function SettingsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="empPhone">Phone Number</Label>
+              <Label htmlFor="empPhone">Phone</Label>
               <Input
                 id="empPhone"
                 placeholder="+91 ..."
@@ -475,7 +435,7 @@ export default function SettingsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="empRole">System Role</Label>
+              <Label htmlFor="empRole">Role</Label>
               <Select value={empRole} onValueChange={setEmpRole}>
                 <SelectTrigger id="empRole">
                   <SelectValue />
@@ -483,14 +443,14 @@ export default function SettingsPage() {
                 <SelectContent>
                   {USER_ROLES.map((role) => (
                     <SelectItem key={role} value={role}>
-                      {role === 'manager' ? 'manager (Master)' : role}
+                      {role === 'manager' ? 'manager' : role}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="empUsername">System Username</Label>
+              <Label htmlFor="empUsername">Username</Label>
               <Input
                 id="empUsername"
                 value={empUsername}
@@ -499,7 +459,7 @@ export default function SettingsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="empRedirect">Dashboard redirect path</Label>
+              <Label htmlFor="empRedirect">Opens on</Label>
               <Select value={empRedirect} onValueChange={setEmpRedirect}>
                 <SelectTrigger id="empRedirect">
                   <SelectValue />
@@ -514,14 +474,14 @@ export default function SettingsPage() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="empIsActive">Account Status</Label>
+              <Label htmlFor="empIsActive">Account</Label>
               <Select value={empIsActive ? 'true' : 'false'} onValueChange={(v) => setEmpIsActive(v === 'true')}>
                 <SelectTrigger id="empIsActive">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="true">Active (Included in workflows)</SelectItem>
-                  <SelectItem value="false">Inactive (Excluded from workflows)</SelectItem>
+                  <SelectItem value="true">Active</SelectItem>
+                  <SelectItem value="false">Inactive, cannot be assigned work</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -541,10 +501,10 @@ export default function SettingsPage() {
               {empSubmitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Saving...
+                  Saving
                 </>
               ) : (
-                'Save Changes'
+                editingEmployee ? 'Save changes' : 'Add person'
               )}
             </Button>
           </form>
@@ -555,12 +515,11 @@ export default function SettingsPage() {
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent className="bg-background border-border">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-destructive flex items-center gap-2">
-              <Trash2 className="h-5 w-5" />
-              Delete Employee Profile
+            <AlertDialogTitle>
+              Delete {employeeToDelete?.name}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete <span className="font-semibold text-foreground">{employeeToDelete?.name}</span>? This action cannot be undone and will permanently remove their access to Hogwarts Studio CRM.
+              They lose access to the CRM straight away. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -576,10 +535,10 @@ export default function SettingsPage() {
               {isDeletingEmp ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Deleting...
+                  Deleting
                 </>
               ) : (
-                'Delete Employee'
+                'Delete person'
               )}
             </AlertDialogAction>
           </AlertDialogFooter>

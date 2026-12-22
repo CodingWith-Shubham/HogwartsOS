@@ -128,7 +128,7 @@ export function ClientProfileModal({
 
   // Form State
   const [formData, setFormData] = useState({
-    // Basic Info
+    // Contact
     name: '',
     email: '',
     profileImage: '',
@@ -682,15 +682,12 @@ export function ClientProfileModal({
         <DialogHeader className="pb-3 border-b border-border">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20">
-                <User className="h-5 w-5" />
-              </div>
               <div className="min-w-0">
-                <DialogTitle className="text-lg font-bold truncate">
-                  {formData.name ? formData.name : 'Client Profile'}
+                <DialogTitle className="text-lg font-semibold truncate">
+                  {formData.name ? formData.name : 'Client profile'}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  Centralized client repository and historical editor preferences
+                  Contact details, preferences and past projects
                 </DialogDescription>
               </div>
             </div>
@@ -699,9 +696,9 @@ export function ClientProfileModal({
                 variant="outline"
                 className={
                   formData.clientStatus === 'VIP'
-                    ? 'border-amber-500 bg-amber-500/10 text-amber-500 font-semibold shrink-0'
+                    ? 'border-warning/40 bg-warning/10 text-warning font-semibold shrink-0'
                     : formData.clientStatus === 'Active'
-                    ? 'border-green-500 bg-green-500/10 text-green-500 font-semibold shrink-0'
+                    ? 'border-success/40 bg-success/10 text-success font-semibold shrink-0'
                     : 'border-muted bg-muted/20 text-muted-foreground shrink-0'
                 }
               >
@@ -717,14 +714,8 @@ export function ClientProfileModal({
           </div>
         ) : notFound && !profileId ? (
           <div className="py-12 text-center space-y-4">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-              <AlertCircle className="h-6 w-6 text-muted-foreground" />
-            </div>
             <div className="space-y-1">
-              <h4 className="font-semibold text-lg">This client does not have a profile yet.</h4>
-              <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                No matching client profile was found for this client.
-              </p>
+              <p>This client has no profile yet.</p>
             </div>
             {canCreate ? (
               <Button
@@ -733,12 +724,11 @@ export function ClientProfileModal({
                 }}
                 className="mt-2"
               >
-                <Plus className="mr-2 h-4 w-4" />
-                Create Client Profile
+                Create profile
               </Button>
             ) : (
-              <p className="text-xs text-muted-foreground italic">
-                You do not have permission to create client profiles.
+              <p className="text-muted-foreground">
+                Ask a manager to create one.
               </p>
             )}
           </div>
@@ -747,37 +737,35 @@ export function ClientProfileModal({
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
               {/* Horizontally-scrollable tab bar — never clips or overlaps on mobile */}
               <div className="relative">
-                <div className="tabs-scroll-container">
-                  <TabsList className="flex w-max bg-muted/60 p-1 rounded-lg">
+                <div className="tabs-scroll-container border-b">
+                  <TabsList className="flex w-max border-b-0">
                     {!hideContactInfo && (
                       <>
-                        <TabsTrigger value="basic" className="shrink-0 text-xs sm:text-sm">
-                          Basic Info
+                        <TabsTrigger value="basic" className="shrink-0">
+                          Contact
                         </TabsTrigger>
-                        <TabsTrigger value="sales" className="shrink-0 text-xs sm:text-sm">
-                          Sales Details
+                        <TabsTrigger value="sales" className="shrink-0">
+                          Sales
                         </TabsTrigger>
                       </>
                     )}
-                    <TabsTrigger value="preferences" className="shrink-0 text-xs sm:text-sm">
-                      Client Prefs
+                    <TabsTrigger value="preferences" className="shrink-0">
+                      Client preferences
                     </TabsTrigger>
                     <TabsTrigger
                       value="editor"
-                      className="shrink-0 text-xs sm:text-sm bg-purple-500/10 data-[state=active]:bg-purple-600 data-[state=active]:text-white font-medium"
+                      className="shrink-0"
                     >
-                      Editor Prefs ✨
+                      Editing notes
                     </TabsTrigger>
-                    <TabsTrigger value="status" className="shrink-0 text-xs sm:text-sm">
+                    <TabsTrigger value="status" className="shrink-0">
                       Status
                     </TabsTrigger>
-                    <TabsTrigger value="history" className="shrink-0 text-xs sm:text-sm">
-                      History ({previousProjects.length})
+                    <TabsTrigger value="history" className="shrink-0">
+                      Past projects
                     </TabsTrigger>
                   </TabsList>
                 </div>
-                {/* Right-edge fade affordance to hint more tabs exist */}
-                <div className="pointer-events-none absolute right-0 top-0 h-full w-8 bg-gradient-to-l from-card to-transparent rounded-r-lg" />
               </div>
 
               {/* SECTION 1: BASIC INFORMATION */}
@@ -796,7 +784,7 @@ export function ClientProfileModal({
                         <div className="flex flex-col items-center w-full">
                           <Label htmlFor="profile-pic-upload" className="cursor-pointer text-xs text-primary hover:underline font-medium flex items-center">
                             {uploadingProfilePic ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Camera className="w-3 h-3 mr-1" />}
-                            {uploadingProfilePic ? 'Uploading...' : 'Change Photo'}
+                            {uploadingProfilePic ? 'Uploading...' : 'Change photo'}
                           </Label>
                           <Input
                             id="profile-pic-upload"
@@ -812,8 +800,7 @@ export function ClientProfileModal({
                     
                     <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
                       <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <User className="h-3.5 w-3.5 text-muted-foreground" /> Client Name *
+                    <Label className="flex items-center gap-1.5">Name *
                     </Label>
                     <Input
                       value={formData.name}
@@ -825,8 +812,7 @@ export function ClientProfileModal({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <Building className="h-3.5 w-3.5 text-muted-foreground" /> Company Name
+                    <Label className="flex items-center gap-1.5">Company
                     </Label>
                     <Input
                       value={formData.companyName}
@@ -837,8 +823,7 @@ export function ClientProfileModal({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <Mail className="h-3.5 w-3.5 text-muted-foreground" /> Email Address
+                    <Label className="flex items-center gap-1.5">Email
                     </Label>
                     <Input
                       type="email"
@@ -850,8 +835,7 @@ export function ClientProfileModal({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <Phone className="h-3.5 w-3.5 text-muted-foreground" /> Phone Number
+                    <Label className="flex items-center gap-1.5">Phone
                     </Label>
                     <Input
                       value={formData.phone}
@@ -862,8 +846,7 @@ export function ClientProfileModal({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <Globe className="h-3.5 w-3.5 text-muted-foreground" /> Country
+                    <Label className="flex items-center gap-1.5">Country
                     </Label>
                     <Input
                       value={formData.country}
@@ -876,8 +859,7 @@ export function ClientProfileModal({
 
 
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" /> Preferred Communication
+                    <Label className="flex items-center gap-1.5">Prefers contact by
                     </Label>
                     <Input
                       value={formData.preferredCommunication}
@@ -888,8 +870,7 @@ export function ClientProfileModal({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <Phone className="h-3.5 w-3.5 text-muted-foreground" /> Alternate Contact
+                    <Label className="flex items-center gap-1.5">Other contact
                     </Label>
                     <Input
                       value={formData.alternateContact}
@@ -908,8 +889,7 @@ export function ClientProfileModal({
                 <TabsContent value="sales" className="space-y-4 pt-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label className="flex items-center gap-1.5">
-                      <DollarSign className="h-3.5 w-3.5 text-muted-foreground" /> Budget Range
+                    <Label className="flex items-center gap-1.5">Budget Range
                     </Label>
                     <Input
                       value={formData.budgetRange}
@@ -999,9 +979,9 @@ export function ClientProfileModal({
                     <div className="flex items-center gap-2">
                       <h4 className="text-sm font-semibold">Copy Onboarding Link</h4>
                       {formData.onboardingCompleted ? (
-                        <Badge variant="outline" className="border-green-500 text-green-600 bg-green-500/10 text-[10px] h-5 py-0">Onboarding completed by the client</Badge>
+                        <Badge variant="outline" className="border-success/40 text-success bg-success/10 text-[11px] h-5 py-0">Onboarding completed by the client</Badge>
                       ) : formData.onboardingEmailSent ? (
-                        <Badge variant="outline" className="border-amber-500 text-amber-600 bg-amber-500/10 text-[10px] h-5 py-0">Onboarding pending from client side</Badge>
+                        <Badge variant="outline" className="border-warning/40 text-warning bg-warning/10 text-[11px] h-5 py-0">Onboarding pending from client side</Badge>
                       ) : null}
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">Share this link with the client to let them fill out their preferences.</p>
@@ -1023,7 +1003,7 @@ export function ClientProfileModal({
                         size="sm"
                         disabled={sendingLink}
                         onClick={() => handleSendOnboardingLink(effectiveProfileId)}
-                        className="h-8 shadow-md"
+                        className="h-8"
                       >
                         {sendingLink ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
@@ -1164,7 +1144,7 @@ export function ClientProfileModal({
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="h-6 w-6 p-0 text-red-500 hover:text-red-600"
+                                  className="h-6 w-6 p-0 text-danger hover:text-danger"
                                   onClick={() => setFormData(prev => ({
                                     ...prev,
                                     attachments: prev.attachments.filter((_, index) => index !== i)
@@ -1184,23 +1164,11 @@ export function ClientProfileModal({
 
               {/* SECTION 4: EDITOR PREFERENCES */}
               <TabsContent value="editor" className="space-y-4 pt-4">
-                <Card className="border-2 border-purple-500/30 bg-purple-950/10 dark:bg-purple-950/20 shadow-md">
-                  <CardHeader className="pb-3 border-b border-purple-500/20">
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-base flex items-center gap-2 text-purple-400">
-                        <Scissors className="h-5 w-5" />
-                        Editor Knowledge Base & Technical Preferences
-                      </CardTitle>
-                      <Badge className="bg-purple-600 text-white">Editable</Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Living knowledge base built from previous projects to guide present and future editors.
-                    </p>
-                  </CardHeader>
-                  <CardContent className="pt-4 space-y-4">
+                <Card>
+                  <CardContent className="space-y-4 p-5">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label>Frequently Requested Editing Style</Label>
+                        <Label>Editing style</Label>
                         <Input
                           value={formData.editorPreferences.editingStyleNotes}
                           onChange={(e) => handleEditorPrefChange('editingStyleNotes', e.target.value)}
@@ -1210,7 +1178,7 @@ export function ClientProfileModal({
                       </div>
 
                       <div className="space-y-2">
-                        <Label>Common Transition Preferences</Label>
+                        <Label>Transitions</Label>
                         <Input
                           value={formData.editorPreferences.transitionPreferences}
                           onChange={(e) => handleEditorPrefChange('transitionPreferences', e.target.value)}
@@ -1220,7 +1188,7 @@ export function ClientProfileModal({
                       </div>
 
                       <div className="space-y-2">
-                        <Label>Motion Graphics Preferences</Label>
+                        <Label>Motion graphics</Label>
                         <Input
                           value={formData.editorPreferences.motionGraphicsPreferences}
                           onChange={(e) => handleEditorPrefChange('motionGraphicsPreferences', e.target.value)}
@@ -1230,7 +1198,7 @@ export function ClientProfileModal({
                       </div>
 
                       <div className="space-y-2">
-                        <Label>Thumbnail Notes & Style</Label>
+                        <Label>Thumbnails</Label>
                         <Input
                           value={formData.editorPreferences.thumbnailNotes}
                           onChange={(e) => handleEditorPrefChange('thumbnailNotes', e.target.value)}
@@ -1240,7 +1208,7 @@ export function ClientProfileModal({
                       </div>
 
                       <div className="space-y-2">
-                        <Label>Frequently Used Assets Drive Link</Label>
+                        <Label>Assets folder link</Label>
                         <Input
                           value={formData.editorPreferences.commonlyUsedAssets}
                           onChange={(e) => handleEditorPrefChange('commonlyUsedAssets', e.target.value)}
@@ -1250,7 +1218,7 @@ export function ClientProfileModal({
                       </div>
 
                       <div className="space-y-2">
-                        <Label>Audio & Color Grading Notes</Label>
+                        <Label>Sound and colour</Label>
                         <Input
                           value={formData.editorPreferences.audioPreferences}
                           onChange={(e) => handleEditorPrefChange('audioPreferences', e.target.value)}
@@ -1261,7 +1229,7 @@ export function ClientProfileModal({
                     </div>
 
                     <div className="space-y-2">
-                      <Label>Previous Feedback Summary & Revision Patterns</Label>
+                      <Label>Feedback they often give</Label>
                       <Textarea
                         value={formData.editorPreferences.feedbackSummary}
                         onChange={(e) => handleEditorPrefChange('feedbackSummary', e.target.value)}
@@ -1272,7 +1240,7 @@ export function ClientProfileModal({
                     </div>
 
                     <div className="space-y-2">
-                      <Label>Tips for Future Editors & Technical Observations</Label>
+                      <Label>Tips for the next editor</Label>
                       <Textarea
                         value={formData.editorPreferences.futureRecommendations}
                         onChange={(e) => handleEditorPrefChange('futureRecommendations', e.target.value)}
@@ -1287,37 +1255,28 @@ export function ClientProfileModal({
 
               {/* SECTION 5: STATUS */}
               <TabsContent value="status" className="space-y-4 pt-4">
-                <Card className="border-border/50 bg-card/50 shadow-sm">
-                  <CardHeader className="pb-3 border-b border-border/50">
-                    <CardTitle className="text-base flex items-center gap-2">
-                      <History className="h-5 w-5 text-primary" />
-                      Client Project Status Overview
-                    </CardTitle>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Overview of all associated projects for this client across the platform.
-                    </p>
-                  </CardHeader>
-                  <CardContent className="pt-6">
+                <Card>
+                  <CardContent className="p-5">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                      <div className="flex flex-col bg-muted/30 p-4 rounded-xl border border-border/50">
-                        <span className="text-sm text-muted-foreground">Total Projects</span>
-                        <span className="text-2xl font-bold">{projectHistory.length}</span>
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm text-muted-foreground">Projects</span>
+                        <span className="text-2xl font-semibold">{projectHistory.length}</span>
                       </div>
-                      <div className="flex flex-col bg-muted/30 p-4 rounded-xl border border-border/50">
+                      <div className="flex flex-col gap-1">
                         <span className="text-sm text-muted-foreground">Completed</span>
-                        <span className="text-2xl font-bold text-green-500">
+                        <span className="text-2xl font-semibold">
                           {projectHistory.filter(p => ['Completed', 'Delivered', 'Approved'].includes(p.status)).length}
                         </span>
                       </div>
-                      <div className="flex flex-col bg-muted/30 p-4 rounded-xl border border-border/50">
-                        <span className="text-sm text-muted-foreground">In Progress / Pending</span>
-                        <span className="text-2xl font-bold text-amber-500">
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm text-muted-foreground">In progress</span>
+                        <span className="text-2xl font-semibold">
                           {projectHistory.filter(p => !['Completed', 'Delivered', 'Approved', 'Cancelled'].includes(p.status)).length}
                         </span>
                       </div>
-                      <div className="flex flex-col bg-muted/30 p-4 rounded-xl border border-border/50">
+                      <div className="flex flex-col gap-1">
                         <span className="text-sm text-muted-foreground">Cancelled</span>
-                        <span className="text-2xl font-bold text-red-500">
+                        <span className="text-2xl font-semibold">
                           {projectHistory.filter(p => p.status === 'Cancelled').length}
                         </span>
                       </div>
@@ -1334,7 +1293,7 @@ export function ClientProfileModal({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h4 className="font-semibold text-sm flex items-center gap-2">
-                      <Link2 className="h-4 w-4 text-blue-500" /> Previous Projects ({previousProjects.length})
+                      <Link2 className="h-4 w-4 text-info" /> Previous Projects ({previousProjects.length})
                     </h4>
                     {effectiveProfileId && canEditAllFields && (
                       <Button
@@ -1357,7 +1316,7 @@ export function ClientProfileModal({
 
                   {/* Project Search Panel */}
                   {projectSearchOpen && effectiveProfileId && (
-                    <Card className="border-blue-500/30 bg-blue-950/5 dark:bg-blue-950/10">
+                    <Card className="border-info/30 bg-info/5">
                       <CardContent className="pt-4 space-y-3">
                         <div className="relative">
                           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -1399,7 +1358,7 @@ export function ClientProfileModal({
                               >
                                 <div className="space-y-0.5 min-w-0 flex-1">
                                   <p className="font-medium text-xs truncate">
-                                    <span className="text-blue-500 font-mono">{proj.editId}</span>
+                                    <span className="text-info tabular-nums">{proj.editId}</span>
                                     {' — '}{proj.clientName || 'Unknown'}
                                   </p>
                                   <p className="text-[11px] text-muted-foreground">
@@ -1449,11 +1408,11 @@ export function ClientProfileModal({
                       {previousProjects.map((proj) => (
                         <div
                           key={proj.id}
-                          className="flex items-center justify-between p-3 rounded-lg border border-blue-500/20 bg-blue-950/5 dark:bg-blue-950/10 text-sm"
+                          className="flex items-center justify-between p-3 rounded-lg border border-info/20 bg-info/5 text-sm"
                         >
                           <div className="space-y-1 min-w-0 flex-1">
                             <p className="font-medium">
-                              <span className="text-blue-500 font-mono text-xs">{proj.editId}</span>
+                              <span className="text-info tabular-nums text-xs">{proj.editId}</span>
                               {' — '}{proj.clientName} — {proj.serviceType}
                             </p>
                             <p className="text-xs text-muted-foreground">
@@ -1468,7 +1427,7 @@ export function ClientProfileModal({
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                className="h-7 w-7 p-0 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                                className="h-7 w-7 p-0 text-danger hover:text-danger hover:bg-danger/10"
                                 disabled={unlinkingProjectId === proj.id}
                                 onClick={() => handleUnlinkProject(proj.id)}
                               >
@@ -1515,7 +1474,7 @@ export function ClientProfileModal({
                       </>
                     ) : (
                       <>
-                        <Save className="mr-2 h-4 w-4" /> Save Profile
+                        Save profile
                       </>
                     )}
                   </Button>

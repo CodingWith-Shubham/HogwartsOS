@@ -11,10 +11,10 @@ export function PageHeader({ title, description, actions, className }: PageHeade
   return (
     <div className={cn('flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-6', className)}>
       <div className="space-y-1">
-        <h1 className="text-[26px] font-semibold tracking-tight leading-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold leading-tight tracking-[-0.01em]">{title}</h1>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

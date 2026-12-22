@@ -24,19 +24,13 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { formatINR, formatDate } from '@/lib/formatter';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination';
-import { useWorkflow } from '@/hooks/use-workflow';
 import { useAuth } from '@/lib/auth-context';
 import type { EditingProject, Lead, Shoot } from '@/lib/sheets/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { ManagerTaskBoard } from '@/components/manager/ManagerTaskBoard';
 import { findAssignedSalespersonEmail, findClientEmail, isExtraRevisionNeeded, postWebhook } from '@/lib/editing';
-import {
-  UpsellCrossSellPipeline,
-  type UpsellCrossSellEntry,
-  type PendingAssignmentEntry,
-} from '@/components/clients/UpsellCrossSellPipeline';
-import { UpsellCrossSellAnalyticsWidget } from '@/components/dashboard/UpsellCrossSellAnalyticsWidget';
+import type { UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellPipeline';
 
 const EDITOR_WORKLOAD_URL = '/api/editing/workload';
 
@@ -168,10 +162,10 @@ function workloadLevel(total: number) {
 }
 
 function workloadBadgeClass(level: string) {
-  if (level === 'Free') return 'border-green-500/40 bg-green-500/15 text-green-600';
-  if (level === 'Low') return 'border-blue-500/40 bg-blue-500/15 text-blue-600';
-  if (level === 'Medium') return 'border-amber-500/40 bg-amber-500/15 text-amber-600';
-  return 'border-red-500/40 bg-red-500/15 text-red-600';
+  if (level === 'Free') return 'border-success/40 bg-success/15 text-success';
+  if (level === 'Low') return 'border-info/40 bg-info/15 text-info';
+  if (level === 'Medium') return 'border-warning/40 bg-warning/15 text-warning';
+  return 'border-danger/40 bg-danger/15 text-danger';
 }
 
 
@@ -199,18 +193,18 @@ function editorDropdownLabel(workloads: EditorWorkload[], editorName: string) {
 function WorkloadBreakdown({ workload }: { workload: EditorWorkload }) {
   const items = [
     Number(workload.podcastDraft || 0) || Number(workload.podcastEdit || 0)
-      ? `🎙 Podcast: ${workload.podcastDraft || '0'} drafts, ${workload.podcastEdit || '0'} edits`
+      ? `Podcast: ${workload.podcastDraft || '0'} drafts, ${workload.podcastEdit || '0'} edits`
       : '',
     Number(workload.reelDraft || 0) || Number(workload.reelEdit || 0)
-      ? `🎬 Reels: ${workload.reelDraft || '0'} drafts, ${workload.reelEdit || '0'} edits`
+      ? `Reels: ${workload.reelDraft || '0'} drafts, ${workload.reelEdit || '0'} edits`
       : '',
     Number(workload.longFormatVideo || 0)
-      ? `📹 Long Format: ${workload.longFormatVideo}`
+      ? `Long Format: ${workload.longFormatVideo}`
       : '',
     Number(workload.teaserDemo || 0) || Number(workload.teaser || 0)
-      ? `🎯 Teasers: ${workload.teaserDemo || '0'} demos, ${workload.teaser || '0'} final`
+      ? `Teasers: ${workload.teaserDemo || '0'} demos, ${workload.teaser || '0'} final`
       : '',
-    Number(workload.thumbnail || 0) ? `🖼 Thumbnails: ${workload.thumbnail}` : '',
+    Number(workload.thumbnail || 0) ? `Thumbnails: ${workload.thumbnail}` : '',
   ].filter(Boolean);
 
   if (items.length === 0) {
@@ -242,7 +236,6 @@ export default function ManagerPage() {
     return list.map(u => ({ name: u.name, email: u.email }));
   }, [users]);
 
-  const { triggerWorkflow, triggering } = useWorkflow();
   const [loading, setLoading] = useState(true);
   const [shoots, setShoots] = useState<Shoot[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -264,10 +257,14 @@ export default function ManagerPage() {
   const [assignmentErrors, setAssignmentErrors] = useState<Record<string, string>>({});
   const [revisionRevenue, setRevisionRevenue] = useState(0);
   const [activeTab, setActiveTab] = useState('assign_editor');
+  // Links from Today open the tab where the work is.
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab) setActiveTab(tab);
+  }, []);
   const [upsellEntries, setUpsellEntries] = useState<UpsellCrossSellEntry[]>([]);
 
   const [footageReadyPage, setFootageReadyPage] = useState(1);
-  const [upsellPage, setUpsellPage] = useState(1);
   const [draftReadyPage, setDraftReadyPage] = useState(1);
   const [extraRevisionNeededPage, setExtraRevisionNeededPage] = useState(1);
   const [completedPage, setCompletedPage] = useState(1);
@@ -759,7 +756,6 @@ export default function ManagerPage() {
   ).length;
   const pendingApprovals = editing.filter((edit) => edit.status === 'Draft Sent').length;
   const availableEditors = editorWorkload.filter((workload) => workloadLevel(workload.totalDeliverables) === 'Free').length;
-  const scheduledShoots = shoots.filter((shoot) => !isTrue(shoot.isEditingOnly)).length;
   // Detects "Only space" (studio rental) shoots. Fast path: the serviceName
   // stored on the shoot; fallback for legacy shoots resolves the service from
   // the lead's / upsell entry's deliverable sets via deliverableSetIndex;
@@ -805,6 +801,7 @@ export default function ManagerPage() {
   const inEditing = editing.filter((edit) => ['Editing', 'Assigned', 'In Progress', 'Correction Requested'].includes(edit.status));
   const draftReady = editing.filter((edit) => edit.status === 'Draft Ready');
   const extraRevisionNeeded = editing.filter(isExtraRevisionNeeded);
+  const finishedEdits = editing.filter((edit) => ['Client Satisfied', 'Completed'].includes(edit.status));
 
   if (loading) {
     return <ManagerShimmer />;
@@ -836,109 +833,69 @@ export default function ManagerPage() {
 
   return (
     <div>
-      <PageHeader title="Manager" description="Assignments and approvals" />
+      <PageHeader title="Production" description="From uploaded footage to final delivery" />
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
-        <StatCard title="Active Projects" value={activeProjects} icon={Briefcase} />
-        <StatCard title="Pending Approvals" value={pendingApprovals} icon={CheckCircle} />
-        <StatCard title="Scheduled Shoots" value={scheduledShoots} icon={Camera} />
-        <StatCard title="Available Editors" value={availableEditors} icon={Scissors} />
-        <StatCard title="Revision Revenue" value={formatINR(revisionRevenue)} icon={Briefcase} />
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard title="Active projects" value={activeProjects} />
+        <StatCard title="Drafts with the client" value={pendingApprovals} />
+        <StatCard title="Editors free" value={availableEditors} />
+        <StatCard title="Earned from extra revisions" value={formatINR(revisionRevenue)} />
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <div className="tabs-scroll-container mb-6">
-          <TabsList className="flex w-max min-w-full h-auto gap-2 p-1 bg-transparent border">
-            <TabsTrigger value="assign_editor" className="data-[state=active]:bg-muted relative shrink-0">
-              Assign Editor
-              {footageReady.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {footageReady.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="assign_marketing" className="data-[state=active]:bg-muted relative shrink-0">
-              Assign Marketing
-              {marketingTasks.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {marketingTasks.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="upsell_crosssell" className="data-[state=active]:bg-muted relative shrink-0">
-              Upsells &amp; Cross-Sells
-              {upsellEntries.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {upsellEntries.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="task_board" className="data-[state=active]:bg-muted shrink-0">Task Board</TabsTrigger>
-            <TabsTrigger value="editor_workload" className="data-[state=active]:bg-muted shrink-0">Editor Workload</TabsTrigger>
-            <TabsTrigger value="verify_editor_work" className="data-[state=active]:bg-muted relative shrink-0">
-              Verify Editor Work
-              {draftReady.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {draftReady.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="revision_approval" className="data-[state=active]:bg-muted relative shrink-0">
-              Revision Approval
-              {extraRevisionNeeded.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {extraRevisionNeeded.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="completed" className="data-[state=active]:bg-muted relative shrink-0">
-              Completed
-              {editing.filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status)).length + spaceOnlyCompleted.length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                  {editing.filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status)).length + spaceOnlyCompleted.length}
-                </span>
-              )}
-            </TabsTrigger>
+        <div className="tabs-scroll-container mb-6 border-b">
+          <TabsList className="flex w-max border-b-0">
+            {[
+              { value: 'assign_editor', label: 'Assign editors', count: footageReady.length },
+              { value: 'task_board', label: 'Task board' },
+              { value: 'verify_editor_work', label: 'Review drafts', count: draftReady.length },
+              { value: 'revision_approval', label: 'Extra revisions', count: extraRevisionNeeded.length },
+              { value: 'completed', label: 'Deliver', count: finishedEdits.length + spaceOnlyCompleted.length },
+              { value: 'assign_marketing', label: 'Marketing', count: marketingTasks.length },
+              { value: 'editor_workload', label: 'Workload' },
+            ].map((t) => (
+              <TabsTrigger key={t.value} value={t.value} className="shrink-0">
+                {t.label}
+                {t.count ? <span className="ml-1.5 tabular-nums text-muted-foreground">{t.count}</span> : null}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </div>
 
         <TabsContent value="assign_editor" className="mt-0">
           <Card className="mb-6">
-            <CardHeader>
-              <CardTitle className="text-base">Footage Ready for Review</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
+        <CardContent className="divide-y p-0">
           {footageReady.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">
               No uploaded footage waiting for review.
             </p>
           ) : (
             footageReady.slice((footageReadyPage - 1) * 10, footageReadyPage * 10).map((shoot) => (
               <div
                 key={shoot.id}
-                className="flex flex-col gap-3 rounded-md border border-border p-3 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium">{shoot.clientName || 'Untitled shoot'}</p>
                     {isTrue(shoot.isEditingOnly) && (
-                      <Badge className="bg-purple-500/15 text-purple-600 border-purple-500/30">
-                        Editing Only
+                      <Badge className="bg-info/15 text-info border-info/30">
+                        Editing only
                       </Badge>
                     )}
                     {isTrue(shoot.editedByShootTeam) && (
-                      <Badge className="bg-orange-500/15 text-orange-600 border-orange-500/30">
-                        Changes Made
+                      <Badge className="bg-warning/15 text-warning border-warning/30">
+                        Changed on shoot
                       </Badge>
                     )}
                   </div>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     {isTrue(shoot.isEditingOnly)
-                      ? 'Editing-only project · No shoot required'
-                      : `${formatDate(shoot.shootDate)} · ${shoot.shootMemberName || 'No shoot member'}`}
+                      ? 'Editing-only project'
+                      : `${formatDate(shoot.shootDate)}, ${shoot.shootMemberName || 'No shoot member'}`}
                   </p>
                   {isTrue(shoot.editedByShootTeam) && (
-                    <p className="text-xs text-orange-600">
+                    <p className="text-xs text-warning">
                       Additional cost: {formatINR(Number(shoot.additionalCost || 0))}
                     </p>
                   )}
@@ -946,12 +903,11 @@ export default function ManagerPage() {
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" size="sm" asChild disabled={!shoot.dataLink}>
                     <a href={shoot.dataLink} target="_blank" rel="noreferrer">
-                      View Footage <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+                      View footage <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
                     </a>
                   </Button>
                   <Button size="sm" onClick={() => openAssignShoot(shoot)}>
-                    <Scissors className="mr-1.5 h-3.5 w-3.5" />
-                    Assign Editor
+                    Assign editor
                   </Button>
                 </div>
               </div>
@@ -964,23 +920,20 @@ export default function ManagerPage() {
 
     <TabsContent value="assign_marketing" className="mt-0">
       <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">Unassigned Marketing Tasks</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
+        <CardContent className="divide-y p-0">
           {marketingTasks.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">
               No marketing tasks waiting for assignment.
             </p>
           ) : (
             marketingTasks.map((task) => (
               <div
                 key={task.taskId}
-                className="flex flex-col gap-3 rounded-md border border-border p-3 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{task.clientName || 'Untitled client'}</p>
-                  <p className="text-xs text-muted-foreground">Lead ID: {task.leadId}</p>
+                  
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Select onValueChange={(val) => setConfirmMarketingAssign({ taskId: task.taskId, assigneeName: val })}>
@@ -1003,19 +956,6 @@ export default function ManagerPage() {
       </Card>
     </TabsContent>
 
-    <TabsContent value="upsell_crosssell" className="mt-0 space-y-6">
-      <UpsellCrossSellAnalyticsWidget />
-      <div>
-        <UpsellCrossSellPipeline
-          entries={upsellEntries.slice((upsellPage - 1) * 10, upsellPage * 10)}
-        showClientName
-        canDelete={true}
-        onRefresh={refreshUpsells}
-      />
-      {renderPagination(upsellPage, setUpsellPage, upsellEntries.length)}
-      </div>
-    </TabsContent>
-
     <TabsContent value="task_board" className="mt-0">
       <ManagerTaskBoard editors={editors} canReallocate={user?.role === 'manager' || user?.role === 'admin' || user?.role === 'super_admin'} />
     </TabsContent>
@@ -1023,12 +963,9 @@ export default function ManagerPage() {
     <TabsContent value="editor_workload" className="mt-0">
 
       <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">Editor Workload</CardTitle>
-        </CardHeader>
-        <CardContent>
+        <CardContent className="p-5">
           {editorWorkload.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">
               No workload data available yet.
             </p>
           ) : (
@@ -1041,7 +978,7 @@ export default function ManagerPage() {
                       <p className="text-base font-semibold">{workload.editorName}</p>
                       <Badge className={workloadBadgeClass(level)}>{level}</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-[13px] text-muted-foreground">
                       Active projects: {workload.activeProjects}
                     </p>
                     <WorkloadBreakdown workload={workload} />
@@ -1059,12 +996,9 @@ export default function ManagerPage() {
 
     <TabsContent value="verify_editor_work" className="mt-0">
       <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">Verify Editor Work</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
+        <CardContent className="divide-y p-0">
           {draftReady.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">No drafts ready for manager review.</p>
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">No drafts ready for manager review.</p>
           ) : (
             (() => {
               const grouped = draftReady.reduce((acc, edit) => {
@@ -1079,52 +1013,51 @@ export default function ManagerPage() {
               
               return (
                 <div className="space-y-4">
-                  <Accordion type="multiple" className="w-full space-y-4">
+                  <Accordion type="multiple" defaultValue={paginatedKeys} className="w-full divide-y">
                     {paginatedKeys.map(client => {
                       const drafts = grouped[client];
                       return (
-                <AccordionItem key={client} value={client} className="rounded-lg border bg-card text-card-foreground shadow-sm overflow-hidden">
-                  <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/50">
+                <AccordionItem key={client} value={client} className="border-0">
+                  <AccordionTrigger className="px-5 py-4 hover:no-underline">
                     <div className="flex items-center gap-2 font-semibold">
                       {client}
                       <Badge variant="secondary" className="ml-2">{drafts.length}</Badge>
                     </div>
                   </AccordionTrigger>
-                  <AccordionContent className="p-4 pt-2 border-t">
+                  <AccordionContent className="px-5 pb-5">
                     <div className="space-y-3">
                       {drafts.map((edit) => (
-                        <div key={edit.editId} className="grid gap-3 rounded-md border border-border p-3 lg:grid-cols-[1.2fr_1fr_auto] lg:items-center">
+                        <div key={edit.editId} className="grid gap-3 lg:grid-cols-[1.2fr_1fr_auto] lg:items-center">
                           <div>
                             <p className="text-sm font-medium">{edit.clientName}</p>
-                            <p className="text-xs text-muted-foreground">{edit.editorName} · {edit.serviceType || 'Edit'}</p>
+                            <p className="text-[13px] text-muted-foreground">{edit.editorName}, {edit.serviceType || 'Edit'}</p>
                             {edit.editorComment && (
-                              <div className="flex items-start gap-2 mt-2 rounded-md border border-blue-500 bg-transparent px-3 py-2 max-w-sm">
-                                <span className="text-[10px] mt-0.5">💬</span>
-                                <p className="text-xs text-white leading-snug">
-                                  <span className="font-semibold text-blue-400">Editor:</span> {edit.editorComment}
+                              <div className="mt-2 max-w-sm">
+                                <p className="text-[13px]">
+                                  <span className="text-muted-foreground">Note:</span> {edit.editorComment}
                                 </p>
                               </div>
                             )}
                           </div>
-                          <p className="text-xs text-muted-foreground">Deadline: {edit.deadlineAt || '-'}</p>
+                          <p className="text-[13px] text-muted-foreground">{edit.deadlineAt ? `Due ${formatDate(edit.deadlineAt.slice(0, 10))}` : 'No deadline'}</p>
                           <div className="flex flex-wrap items-center gap-2">
                             <Button variant="outline" size="sm" asChild disabled={!edit.currentDraftLink}>
                               <a href={edit.currentDraftLink} target="_blank" rel="noreferrer">
-                                View Draft <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+                                View draft <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
                               </a>
                             </Button>
                             <Button size="sm" variant="secondary" onClick={() => { setFeedbackTask(edit); setFeedbackText(''); }}>
-                              Provide Feedback
+                              Ask for changes
                             </Button>
                             {edit.status === 'Draft Sent' ? (
-                              <Button size="sm" disabled variant="outline" className="text-green-600 dark:text-green-400 border-green-200 dark:border-green-900/30 bg-green-50 dark:bg-green-900/10">
+                              <Button size="sm" disabled variant="outline" className="text-success border-success/40 bg-success/10">
                                 <CheckCircle className="mr-1.5 h-3.5 w-3.5" />
-                                Sent to Client
+                                Sent to client
                               </Button>
                             ) : (
                               <Button size="sm" onClick={() => sendDraftToClient(edit)} disabled={sendingDraftId === edit.editId}>
                                 {sendingDraftId === edit.editId && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                                Send to Client
+                                Send to client
                               </Button>
                             )}
                           </div>
@@ -1147,51 +1080,48 @@ export default function ManagerPage() {
 
     <TabsContent value="revision_approval" className="mt-0">
       <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">Extra Revision Approval</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-5">
           {extraRevisionNeeded.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">No extra revision approvals pending.</p>
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">No extra revision approvals pending.</p>
           ) : (
             <div className="space-y-4">
               <div className="space-y-2">
                 {extraRevisionNeeded.slice((extraRevisionNeededPage - 1) * 10, extraRevisionNeededPage * 10).map((edit) => (
-              <div key={edit.editId} className="flex flex-col gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
+              <div key={edit.editId} className="flex flex-col gap-3 border-b pb-5 last:border-b-0 last:pb-0">
                 <div className="grid gap-3 lg:grid-cols-[1.2fr_1fr_auto] lg:items-center">
                   <div>
                     <p className="text-sm font-medium">{edit.clientName}</p>
-                    <p className="text-xs text-muted-foreground">{edit.editorName} · Revision {edit.revisionCount}/{edit.maxFreeRevisions}</p>
+                    <p className="text-[13px] text-muted-foreground">{edit.editorName} · Revision {edit.revisionCount}/{edit.maxFreeRevisions}</p>
                   </div>
-                  <Badge className="w-fit border-amber-500/40 bg-amber-500/15 text-amber-600">Sales confirmation needed</Badge>
+                  <Badge className="w-fit border-warning/40 bg-warning/15 text-warning">Needs approval</Badge>
                   <Button size="sm" onClick={() => approveExtraRevision(edit)} disabled={approvingExtraId === edit.editId}>
-                    Approve Extra Revision
+                    Approve revision
                   </Button>
                 </div>
-                <div className="space-y-1.5 border-t border-amber-500/10 pt-2.5">
-                  <Label htmlFor={`extra-cost-${edit.editId}`} className="text-xs font-semibold text-muted-foreground">Additional Cost (INR)</Label>
+                <div className="space-y-1.5 ">
+                  <Label htmlFor={`extra-cost-${edit.editId}`} className="text-[13px] text-muted-foreground">Extra charge in rupees</Label>
                   <Input
                     id={`extra-cost-${edit.editId}`}
                     type="number"
-                    placeholder="Enter cost (e.g. 1500) if applicable"
+                    placeholder="Leave empty if free"
                     value={extraCosts[edit.editId] ?? ''}
                     onChange={(event) =>
                       setExtraCosts((prev) => ({ ...prev, [edit.editId]: event.target.value }))
                     }
-                    className="text-xs bg-background"
+                    className=""
                   />
                 </div>
-                <div className="space-y-1.5 border-t border-amber-500/10 pt-2.5">
-                  <Label htmlFor={`extra-feedback-${edit.editId}`} className="text-xs font-semibold text-muted-foreground">Changes Required (Hand over to Editor)</Label>
+                <div className="space-y-1.5 ">
+                  <Label htmlFor={`extra-feedback-${edit.editId}`} className="text-[13px] text-muted-foreground">What the editor should change</Label>
                   <Textarea
                     id={`extra-feedback-${edit.editId}`}
-                    placeholder="Describe the changes needed..."
+                    placeholder=""
                     rows={2}
                     value={extraFeedback[edit.editId] ?? ''}
                     onChange={(event) =>
                       setExtraFeedback((prev) => ({ ...prev, [edit.editId]: event.target.value }))
                     }
-                    className="text-xs bg-background"
+                    className=""
                   />
                 </div>
               </div>
@@ -1206,34 +1136,31 @@ export default function ManagerPage() {
 
     <TabsContent value="completed" className="mt-0">
       <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">Final Delivery & Completed</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {editing.filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status)).length === 0 && spaceOnlyCompleted.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">No completed tasks pending final delivery.</p>
+        <CardContent className="p-5">
+          {finishedEdits.length === 0 && spaceOnlyCompleted.length === 0 ? (
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">No completed tasks pending final delivery.</p>
           ) : (
             <div className="space-y-4">
               {/* "Only space" (studio rental) bookings land here directly after
                   the footage drive link is uploaded — no editing is involved. */}
               {spaceOnlyCompleted.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Only space bookings · No editing required</p>
+                  <p className="text-[13px] text-muted-foreground">Studio-only bookings, no editing needed</p>
                   {spaceOnlyCompleted.map((shoot) => (
-                    <div key={shoot.id} className="flex flex-col gap-3 rounded-md border p-3 bg-muted/20 sm:flex-row sm:items-center sm:justify-between">
+                    <div key={shoot.id} className="flex flex-col gap-3 border-t py-4 first:border-t-0 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-medium">{shoot.clientName || 'Untitled shoot'}</p>
-                          <Badge className="bg-sky-500/15 text-sky-600 border-sky-500/30">🏢 Only space</Badge>
+                          <Badge className="bg-info/15 text-info border-info/30">Studio only</Badge>
                         </div>
-                        <p className="text-xs text-muted-foreground">
-                          {formatDate(shoot.shootDate)} · {shoot.shootMemberName || 'No shoot member'} · No editing required
+                        <p className="text-[13px] text-muted-foreground">
+                          {formatDate(shoot.shootDate)}, {shoot.shootMemberName || 'No shoot member'}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <Button variant="outline" size="sm" asChild disabled={!shoot.dataLink}>
                           <a href={shoot.dataLink} target="_blank" rel="noreferrer">
-                            View Footage <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+                            View footage <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
                           </a>
                         </Button>
                       </div>
@@ -1241,22 +1168,21 @@ export default function ManagerPage() {
                   ))}
                 </div>
               )}
-              {editing.filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status)).length > 0 && (
+              {finishedEdits.length > 0 && (
               <div className="space-y-2">
-                {editing
-                  .filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status))
+                {finishedEdits
                   .slice((completedPage - 1) * 10, completedPage * 10)
                   .map((edit) => (
-                <div key={edit.editId} className="flex flex-col gap-3 rounded-md border p-3 bg-muted/20">
+                <div key={edit.editId} className="flex flex-col gap-3 border-t py-4 first:border-t-0">
                   <div className="grid gap-3 lg:grid-cols-[1.5fr_1fr_120px_auto] lg:items-center">
                     <div>
                       <p className="text-sm font-medium">{edit.clientName} - {edit.serviceType}</p>
-                      <p className="text-xs text-muted-foreground">Editor: {edit.editorName}</p>
+                      <p className="text-[13px] text-muted-foreground">Editor: {edit.editorName}</p>
                     </div>
                     <div className="flex flex-col gap-2">
                       <div className="flex items-center gap-2">
                         <Input
-                          placeholder="Final Draft Link"
+                          placeholder="Link to the final video"
                           value={finalDraftLinks[edit.editId] ?? edit.currentDraftLink ?? ''}
                           onChange={(e) => setFinalDraftLinks(prev => ({ ...prev, [edit.editId]: e.target.value }))}
                           className="h-8 text-xs min-w-[200px]"
@@ -1275,11 +1201,11 @@ export default function ManagerPage() {
                     <div className="flex flex-wrap gap-2 justify-end">
                       <Button size="sm" onClick={() => sendFinalDelivery(edit, 'video')} disabled={deliveringId === edit.editId}>
                         <Mail className="mr-1.5 h-3.5 w-3.5" />
-                        {edit.status === 'Completed' ? 'Send Video Again' : 'Send Final Video'}
+                        {edit.status === 'Completed' ? 'Send video again' : 'Send final video'}
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => sendFinalDelivery(edit, 'hard_drive')} disabled={deliveringId === edit.editId}>
                         <HardDrive className="mr-1.5 h-3.5 w-3.5" />
-                        Handover Hard Drive
+                        Hand over on drive
                       </Button>
                     </div>
                   </div>
@@ -1287,8 +1213,8 @@ export default function ManagerPage() {
               ))}
               </div>
               )}
-              {editing.filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status)).length > 0 &&
-                renderPagination(completedPage, setCompletedPage, editing.filter(edit => ['Client Satisfied', 'Completed'].includes(edit.status)).length)}
+              {finishedEdits.length > 0 &&
+                renderPagination(completedPage, setCompletedPage, finishedEdits.length)}
             </div>
           )}
         </CardContent>
@@ -1299,18 +1225,18 @@ export default function ManagerPage() {
       <Dialog open={Boolean(assignShoot)} onOpenChange={(open) => !open && setAssignShoot(null)}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Assign Editor</DialogTitle>
+            <DialogTitle>Assign editor</DialogTitle>
             <DialogDescription>Send footage to editing and notify the selected editor.</DialogDescription>
           </DialogHeader>
           {assignShoot && (
             <form onSubmit={handleAssignEditor} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="assign-client">Client Name</Label>
+                  <Label htmlFor="assign-client">Client</Label>
                   <Input id="assign-client" value={assignShoot.clientName} readOnly className="bg-muted" />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="service-type">Service Type</Label>
+                  <Label htmlFor="service-type">Service</Label>
                   <Input
                     id="service-type"
                     required
@@ -1321,9 +1247,9 @@ export default function ManagerPage() {
                 </div>
                 <div className="space-y-3 sm:col-span-2">
                   <div>
-                    <p className="text-sm font-medium">Deliverable Assignment</p>
+                    <p className="text-sm font-medium">Deliverables</p>
                     <p className="text-xs text-muted-foreground">
-                      Automatically fetched from the client proposal.
+                      Taken from the client’s proposal.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1370,7 +1296,7 @@ export default function ManagerPage() {
                                 <SelectContent>{editors.map((editor) => <SelectItem key={editor.name} value={editor.name}>{editorDropdownLabel(editorWorkload, editor.name)}</SelectItem>)}</SelectContent>
                               </Select>
                               {splits.length > 1 && (
-                                <Button type="button" variant="ghost" size="icon" className="h-10 w-10 text-muted-foreground hover:text-red-500 shrink-0" onClick={() => {
+                                <Button type="button" variant="ghost" size="icon" className="h-10 w-10 text-muted-foreground hover:text-danger shrink-0" onClick={() => {
                                   const newSplits = splits.filter((_, i) => i !== index);
                                   setServiceAssignments(prev => ({ ...prev, [field.key]: newSplits }));
                                 }}>
@@ -1396,7 +1322,7 @@ export default function ManagerPage() {
                           )}
 
                           {durationKey && <p className="text-xs text-muted-foreground">Duration: {assignForm[durationKey] || '-'}</p>}
-                          {assignmentErrors[field.key] && <p className="text-xs text-red-500">{assignmentErrors[field.key]}</p>}
+                          {assignmentErrors[field.key] && <p className="text-xs text-danger">{assignmentErrors[field.key]}</p>}
                         </div>
                       );
                     })}
@@ -1404,7 +1330,7 @@ export default function ManagerPage() {
                 </div>
 
                 <div className="space-y-2 sm:col-span-2 border border-border rounded-md p-3 bg-muted/30">
-                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Editor Availability & Workload</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground">Editor Availability & Workload</Label>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-1.5">
                     {editors.map((editor) => {
                       const workload = workloadForEditor(editorWorkload, editor.name);
@@ -1417,26 +1343,26 @@ export default function ManagerPage() {
                         >
                           <div className="flex justify-between items-center">
                             <span className="text-xs font-medium">{editor.name}</span>
-                            <Badge className={cn("text-[9px] px-1 py-0", workloadBadgeClass(level))}>
+                            <Badge className={cn("text-[11px] px-1 py-0", workloadBadgeClass(level))}>
                               {level}
                             </Badge>
                           </div>
-                          <p className="text-[10px] text-muted-foreground mt-1">
+                          <p className="text-[11px] text-muted-foreground mt-1">
                             Projects: {workload?.activeProjects ?? 0}
                           </p>
-                          <p className="text-[10px] text-muted-foreground">
+                          <p className="text-[11px] text-muted-foreground">
                             Deliverables: {total}
                           </p>
                           {workload && total > 0 && (
-                            <div className="mt-1 border-t border-border/50 pt-1 text-[9px] text-muted-foreground/80 space-y-0.5">
-                              {Number(workload.podcastDraft || 0) > 0 && <div>🎙 Pod D: {workload.podcastDraft}</div>}
-                              {Number(workload.podcastEdit || 0) > 0 && <div>🎙 Pod E: {workload.podcastEdit}</div>}
-                              {Number(workload.reelDraft || 0) > 0 && <div>🎬 Reel D: {workload.reelDraft}</div>}
-                              {Number(workload.reelEdit || 0) > 0 && <div>🎬 Reel E: {workload.reelEdit}</div>}
-                              {Number(workload.longFormatVideo || 0) > 0 && <div>📹 Long: {workload.longFormatVideo}</div>}
-                              {Number(workload.teaserDemo || 0) > 0 && <div>🎯 Teas D: {workload.teaserDemo}</div>}
-                              {Number(workload.teaser || 0) > 0 && <div>🎯 Teas E: {workload.teaser}</div>}
-                              {Number(workload.thumbnail || 0) > 0 && <div>🖼 Thumb: {workload.thumbnail}</div>}
+                            <div className="mt-1 border-t border-border/50 pt-1 text-[11px] text-muted-foreground/80 space-y-0.5">
+                              {Number(workload.podcastDraft || 0) > 0 && <div>Pod D: {workload.podcastDraft}</div>}
+                              {Number(workload.podcastEdit || 0) > 0 && <div>Pod E: {workload.podcastEdit}</div>}
+                              {Number(workload.reelDraft || 0) > 0 && <div>Reel D: {workload.reelDraft}</div>}
+                              {Number(workload.reelEdit || 0) > 0 && <div>Reel E: {workload.reelEdit}</div>}
+                              {Number(workload.longFormatVideo || 0) > 0 && <div>Long: {workload.longFormatVideo}</div>}
+                              {Number(workload.teaserDemo || 0) > 0 && <div>Teas D: {workload.teaserDemo}</div>}
+                              {Number(workload.teaser || 0) > 0 && <div>Teas E: {workload.teaser}</div>}
+                              {Number(workload.thumbnail || 0) > 0 && <div>Thumb: {workload.thumbnail}</div>}
                             </div>
                           )}
                         </div>
@@ -1466,7 +1392,7 @@ export default function ManagerPage() {
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setAssignShoot(null)}>Cancel</Button>
-                <Button type="submit" disabled={assigningEditor}>Assign Editor</Button>
+                <Button type="submit" disabled={assigningEditor}>Assign editor</Button>
               </DialogFooter>
             </form>
           )}
@@ -1477,14 +1403,14 @@ export default function ManagerPage() {
         <DialogContent className="sm:max-w-[425px]">
           <form onSubmit={submitManagerFeedback}>
             <DialogHeader>
-              <DialogTitle>Provide Feedback</DialogTitle>
+              <DialogTitle>Ask for changes</DialogTitle>
               <DialogDescription>
-                Send this task back to the editor with your feedback.
+                The task goes back to the editor with your notes.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
               <div className="space-y-2">
-                <Label htmlFor="manager-feedback">Feedback</Label>
+                <Label htmlFor="manager-feedback">What needs to change</Label>
                   <Textarea
                     id="manager-feedback"
                     value={feedbackText}
@@ -1520,7 +1446,7 @@ export default function ManagerPage() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setFeedbackTask(null)}>Cancel</Button>
-              <Button type="submit" disabled={submittingFeedback || !feedbackText.trim()}>Submit Feedback</Button>
+              <Button type="submit" disabled={submittingFeedback || !feedbackText.trim()}>Send to editor</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1532,9 +1458,9 @@ export default function ManagerPage() {
       <Dialog open={!!confirmMarketingAssign} onOpenChange={(open) => !open && setConfirmMarketingAssign(null)}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
-            <DialogTitle>Confirm Assignment</DialogTitle>
+            <DialogTitle>Assign this task?</DialogTitle>
             <DialogDescription>
-              Are you sure you want to assign this marketing task to <strong>{confirmMarketingAssign?.assigneeName}</strong>?
+              {confirmMarketingAssign?.assigneeName} will get this marketing task.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1545,7 +1471,7 @@ export default function ManagerPage() {
                 setConfirmMarketingAssign(null);
               }
             }}>
-              Confirm
+              Assign
             </Button>
           </DialogFooter>
         </DialogContent>

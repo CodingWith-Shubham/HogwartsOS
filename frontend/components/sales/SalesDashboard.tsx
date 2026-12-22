@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Image from 'next/image';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { StatCard } from '@/components/shared/StatCard';
 import { LeadStatusBadge } from '@/components/shared/Badges';
@@ -11,7 +10,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import {
   Dialog,
   DialogContent,
@@ -24,6 +22,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -37,11 +36,11 @@ import {
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
-import { Plus, Users, FileText, Wallet, TrendingUp, Send, RefreshCw, Loader2, Camera, ExternalLink, Edit, Trash2, ArrowUpCircle, Upload, Download, CheckCircle, XCircle, FileSpreadsheet, AlertCircle, Clock, CalendarClock, MoreVertical } from 'lucide-react';
-import { formatINR } from '@/lib/formatter';
+import { Plus, Users, FileText, Wallet, TrendingUp, Send, RefreshCw, Loader2, Camera, ExternalLink, Edit, Trash2, ArrowUpCircle, Upload, Download, CheckCircle, XCircle, FileSpreadsheet, AlertCircle, Clock, CalendarClock, MoreHorizontal } from 'lucide-react';
+import { formatDate, formatINR } from '@/lib/formatter';
 import { useAuth } from '@/lib/auth-context';
 import { authFetch } from '@/lib/auth-fetch';
-import type { EditingProject, Lead, LeadFilterTab, Shoot } from '@/lib/sheets/types';
+import type { EditingProject, Lead, Shoot } from '@/lib/sheets/types';
 import type { PaymentInstallment } from '@/lib/types';
 import {
   filterSalesLeads,
@@ -69,7 +68,10 @@ import { UploadScreenshotDialog } from '@/components/sales/UploadScreenshotDialo
 import { SalesTargetTab } from '@/components/sales/SalesTargetTab';
 import { SERVICE_NOTE_OPTIONS, parseCost, isSpaceOnlyService, isSpaceOnlyShoot, type ProposalFormValues } from '@/components/pipeline/stageDialogShared';
 import type { ScheduleDialogPrefill, ScheduleDialogLead } from '@/components/pipeline/ScheduleShootDialog';
-import { UpsellTypeBadge } from '@/components/clients/UpsellCrossSellPipeline';
+import { FilterChips } from '@/components/shared/FilterChips';
+import { PaymentHistory } from '@/components/shared/PaymentHistory';
+import { StageStrip, StageTrack } from '@/components/shared/Stages';
+import { countByStage, leadStage, stageIndex, STAGES, type SaleType, type StageId } from '@/lib/stages';
 
 const FINAL_PAYMENT_COMPLETED_WEBHOOK_URL =
   'https://n8n.hogwartsstudios.com/webhook/final-payment-completed';
@@ -77,15 +79,9 @@ const FINAL_PAYMENT_COMPLETED_WEBHOOK_URL =
 const FALLBACK_SALES_MEMBERS = ['Isha Malhotra', 'Krishna Tiwari', 'Krishan Kunal Bagoria', 'Pallavi Srivastava'];
 const DEFAULT_ASSIGNED_TO = FALLBACK_SALES_MEMBERS[0];
 
-const FILTER_TABS: { value: LeadFilterTab; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'new_leads', label: 'New Leads' },
-  { value: 'proposal_sent', label: 'Proposal Sent' },
-  { value: 'revoked', label: 'Revoked' },
-  { value: 'accepted', label: 'Accepted' },
-  { value: 'upsells', label: 'Upsells' },
-  { value: 'addons_payments', label: 'Addons Payments' },
-];
+type LeadFilter = 'all' | 'verify' | 'declined';
+type SalesTab = 'leads' | 'payments' | 'calendar' | 'targets';
+const SALES_TABS: SalesTab[] = ['leads', 'payments', 'calendar', 'targets'];
 
 interface SalesDashboardProps {
   initialLeads: Lead[];
@@ -142,11 +138,8 @@ function salesDeliverableSummary(lead: Lead) {
   const reel = Number(lead.reelDraft || 0) + Number(lead.reelEdit || 0);
   const thumbnail = Number(lead.thumbnail || 0);
 
-  return [
-    podcast > 0 ? `🎙${podcast}` : '',
-    reel > 0 ? `🎬${reel}` : '',
-    thumbnail > 0 ? `🖼${thumbnail}` : '',
-  ].filter(Boolean);
+  const count = (n: number, one: string) => (n > 0 ? `${n} ${one}${n === 1 ? '' : 's'}` : '');
+  return [count(podcast, 'podcast edit'), count(reel, 'reel'), count(thumbnail, 'thumbnail')].filter(Boolean);
 }
 
 function isShootEligible(lead: Lead) {
@@ -260,13 +253,13 @@ function SalesCalendar({ shoots, onReschedule, spaceOnlyIds }: { shoots: Shoot[]
                         className={cn(
                           "w-full rounded border px-2 py-1 text-left text-[11px]",
                           shoot.bookingStatus === 'tentative'
-                            ? "bg-amber-500/15 border-amber-500/30 text-amber-600 hover:bg-amber-500/20"
-                            : "bg-blue-500/15 border-blue-500/30 text-blue-600 hover:bg-blue-500/20"
+                            ? "bg-warning/15 border-warning/30 text-warning hover:bg-warning/20"
+                            : "bg-info/15 border-info/30 text-info hover:bg-info/20"
                         )}
                       >
                         <span className="block truncate font-medium">{shoot.clientName}</span>
                         {spaceOnlyIds?.has(shoot.shootId) ? (
-                          <span className="block truncate font-semibold">🏢 Only space</span>
+                          <span className="block truncate font-semibold">Only space</span>
                         ) : (
                           <span className="block truncate">{formatTime12Hour(shoot.shootStartTime)} - {formatTime12Hour(shoot.shootEndTime)}</span>
                         )}
@@ -288,7 +281,7 @@ function SalesCalendar({ shoots, onReschedule, spaceOnlyIds }: { shoots: Shoot[]
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   {selected.clientName}
                   {spaceOnlyIds?.has(selected.shootId) && (
-                    <Badge className="bg-sky-500/15 text-sky-600 border-sky-500/30">🏢 Only space</Badge>
+                    <Badge className="bg-info/15 text-info border-info/30">Only space</Badge>
                   )}
                 </DialogTitle>
                 <DialogDescription>Scheduled shoot details</DialogDescription>
@@ -386,7 +379,10 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [deletingLeadId, setDeletingLeadId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Lead | null>(null);
-  const [filterTab, setFilterTab] = useState<LeadFilterTab>('all');
+  const [tab, setTab] = useState<SalesTab>('leads');
+  const [stage, setStage] = useState<StageId | null>(null);
+  const [leadFilter, setLeadFilter] = useState<LeadFilter>('all');
+  const [leadView, setLeadView] = useState<'list' | 'board'>('list');
   const [proposalDefaults, setProposalDefaults] = useState<Partial<ProposalFormValues>>({});
   const [schedulePrefill, setSchedulePrefill] = useState<ScheduleDialogPrefill>({});
   const [paymentLinkOpen, setPaymentLinkOpen] = useState(false);
@@ -612,22 +608,31 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
   );
   const extraRevisionNeeded = visibleEditing.filter(isExtraRevisionNeeded);
 
-  const filteredLeads = useMemo(() => {
-    switch (filterTab) {
-      case 'new_leads':
-        return salesLeads.filter((lead) => lead.status === 'New Lead' && lead.leadType !== 'upsell');
-      case 'proposal_sent':
-        return salesLeads.filter((lead) => lead.status === 'Proposal Sent');
-      case 'revoked':
-        return salesLeads.filter((lead) => lead.status === 'Proposal Revoked');
-      case 'accepted':
-        return salesLeads.filter((lead) => lead.proposalAccepted);
-      case 'upsells':
-        return salesLeads.filter((lead) => lead.leadType === 'upsell');
-      default:
-        return salesLeads;
-    }
-  }, [salesLeads, filterTab]);
+  const matchingLeads = useMemo(() => {
+    if (leadFilter === 'verify') return salesLeads.filter(isPendingPaymentVerification);
+    if (leadFilter === 'declined') return salesLeads.filter((lead) => lead.status === 'Proposal Revoked');
+    return salesLeads;
+  }, [salesLeads, leadFilter]);
+  const visibleLeads = useMemo(
+    () => (stage ? matchingLeads.filter((lead) => leadStage(lead) === stage) : matchingLeads),
+    [matchingLeads, stage]
+  );
+
+  // Links from the dashboard and search: ?tab=, ?stage= and ?open=<leadId>.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const wantedTab = params.get('tab') as SalesTab;
+    const wantedStage = params.get('stage');
+    if (SALES_TABS.includes(wantedTab)) setTab(wantedTab);
+    if (STAGES.some((item) => item.id === wantedStage)) setStage(wantedStage as StageId);
+  }, []);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('open');
+    const lead = id && salesLeads.find((item) => item.leadId === id);
+    if (!lead) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    setPaymentHistoryLead(lead);
+  }, [salesLeads]);
   const shootsWithAddons = useMemo(() => {
     return shoots.filter((shoot) => {
       return String(shoot.addonHasAddons).toLowerCase() === 'true' || String(shoot.addonHasAddons).toLowerCase() === 'yes';
@@ -1098,7 +1103,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       setReachoutDone('no');
       setAssignedTo(DEFAULT_ASSIGNED_TO);
       setLeadOpen(false);
-      toast.success('Lead Created', { description: 'New lead added to Google Sheets' });
+      toast.success('Lead added');
       await refreshLeads(true);
     } catch (error) {
       toast.error('Failed to create lead', {
@@ -1191,6 +1196,30 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     }
   };
 
+  /** Verify one installment from the lead panel. */
+  const verifyInstallment = async (lead: Lead, payment: PaymentInstallment) => {
+    if (!user || !payment.payment_id) return;
+    setVerifyingLeadId(lead.leadId);
+    try {
+      const res = await authFetch(`/api/payments/${payment.payment_id}/verify`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentStatus: 'Payment Verified',
+          verifiedBy: user.name,
+          verifiedAt: new Date().toISOString(),
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to verify');
+      toast.success('Payment verified');
+      await Promise.all([refreshLeads(true), refreshPaymentHistory(true)]);
+    } catch {
+      toast.error('Failed to verify payment');
+    } finally {
+      setVerifyingLeadId(null);
+    }
+  };
+
   const handleVerifyPayment = async (lead: Lead) => {
     if (!user) return;
 
@@ -1238,7 +1267,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         )
       );
 
-      toast.success('Payment verified!');
+      toast.success('Payment verified');
       await Promise.all([refreshLeads(true), refreshPaymentHistory(true)]);
     } catch (error) {
       toast.error('Failed to verify payment', {
@@ -1335,8 +1364,8 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
   const renderProposalAction = (lead: Lead) => {
     if (lead.proposalAccepted) {
       return (
-        <span className="inline-flex items-center rounded-full border border-green-500/40 bg-green-500/15 px-2.5 py-1 text-xs font-medium text-green-600">
-          ✅ Client Accepted
+        <span className="inline-flex items-center rounded-full border border-success/40 bg-success/15 px-2.5 py-1 text-xs font-medium text-success">
+          Client Accepted
         </span>
       );
     }
@@ -1391,7 +1420,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
             <Button 
               size="sm" 
               variant="outline" 
-              className="flex-1 bg-green-500/10 text-green-600 hover:bg-green-500/20 hover:text-green-700 h-7 text-xs border-green-500/20"
+              className="flex-1 bg-success/10 text-success hover:bg-success/20 hover:text-success h-7 text-xs border-success/20"
               onClick={(e) => {
                 e.stopPropagation();
                 handleAcceptProposal(lead);
@@ -1403,7 +1432,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
             <Button 
               size="sm" 
               variant="outline" 
-              className="flex-1 bg-red-500/10 text-red-600 hover:bg-red-500/20 hover:text-red-700 h-7 text-xs border-red-500/20"
+              className="flex-1 bg-danger/10 text-danger hover:bg-danger/20 hover:text-danger h-7 text-xs border-danger/20"
               onClick={(e) => {
                 e.stopPropagation();
                 handleRejectProposal(lead);
@@ -1429,7 +1458,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     if (lead.proposalAccepted && remaining <= 0) {
       return (
         <Button variant="outline" size="sm" disabled className="text-muted-foreground">
-          Payment Completed ✓
+          Payment Completed 
         </Button>
       );
     }
@@ -1502,7 +1531,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       <Button
         variant="outline"
         size="sm"
-        className="border-amber-500/40 text-amber-600 hover:bg-amber-500/10 h-7 text-xs"
+        className="border-warning/40 text-warning hover:bg-warning/10 h-7 text-xs"
         disabled={isVerifying}
         onClick={(e) => {
           e.stopPropagation();
@@ -1640,20 +1669,20 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         {/* Confirmed Shoot button (existing n8n webhook flow) */}
         <Button
           size="sm"
-          className="bg-blue-600 text-white hover:bg-blue-700 w-full"
+          className="bg-primary text-primary-foreground hover:bg-primary/90 w-full"
           onClick={(e) => {
             e.stopPropagation();
             openScheduleModal(lead);
           }}
         >
           <Camera className="mr-1 h-3 w-3" />
-          {scheduledCount === 0 ? 'Schedule Shoot' : 'Schedule Next'}
+          {scheduledCount === 0 ? 'Schedule shoot' : 'Schedule next shoot'}
         </Button>
         {/* Tentative Hold button (backend-only, no calendar invite) */}
         <Button
           size="sm"
           variant="outline"
-          className="border-amber-500/60 text-amber-600 hover:bg-amber-500/10 w-full text-xs"
+          className="border-warning/60 text-warning hover:bg-warning/10 w-full text-xs"
           onClick={(e) => {
             e.stopPropagation();
             openTentativeScheduleModal(lead);
@@ -1678,7 +1707,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
           <Button
             size="sm"
             variant="outline"
-            className="border-red-500/40 text-red-500 hover:bg-red-500/10 w-full text-xs mt-1"
+            className="border-danger/40 text-danger hover:bg-danger/10 w-full text-xs mt-1"
             onClick={(e) => {
               e.stopPropagation();
               setCancelShootLead(lead);
@@ -1691,7 +1720,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         )}
 
         {totalInstances > 1 && (
-          <span className="text-[10px] text-muted-foreground text-center w-full mt-0.5">
+          <span className="text-[11px] text-muted-foreground text-center w-full mt-0.5">
             {scheduledCount} of {totalInstances} scheduled
           </span>
         )}
@@ -1703,24 +1732,18 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     return null;
   };
 
+  /** The one thing worth knowing beyond the status itself. */
+  const statusNote = (lead: Lead) => {
+    if (lead.status === 'Proposal Revoked') return `Reason: ${lead.proposalRevokeReason || 'none given'}`;
+    if (isPendingPaymentVerification(lead)) return 'Payment screenshot received';
+    if (leadStage(lead) === 'payment') return lead.payment ? 'Waiting for payment' : 'No payment link sent';
+    return '';
+  };
+
   const renderStatusCell = (lead: Lead) => (
-    <div className="flex flex-col gap-1.5">
+    <div className="space-y-1">
       <LeadStatusBadge status={lead.status} />
-      {lead.status === 'Proposal Revoked' && (
-        <span className="max-w-56 text-xs italic text-muted-foreground">
-          Reason: {lead.proposalRevokeReason || 'No reason provided'}
-        </span>
-      )}
-      {(lead.status === 'Proposal Sent' || String(lead.proposalSent).toLowerCase() === 'true') &&
-        salesDeliverableSummary(lead).length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {salesDeliverableSummary(lead).join(' ')}
-          </span>
-        )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <PaymentStatusIndicator lead={lead} />
-        {renderVerifyButton(lead)}
-      </div>
+      {statusNote(lead) && <p className="max-w-56 text-[13px] text-muted-foreground">{statusNote(lead)}</p>}
     </div>
   );
 
@@ -1729,13 +1752,13 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
 
     // PROPOSAL
     if (lead.status === 'New Lead' || lead.status === 'Proposal Revoked') {
-      actions.push({ label: 'Send Proposal', icon: <Send className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openProposalModal(lead); }, isPrimary: true });
+      actions.push({ label: 'Send proposal', icon: <Send className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openProposalModal(lead); }, isPrimary: true });
     } else if (lead.status === 'Proposal Sent' || String(lead.proposalSent).toLowerCase() === 'true') {
       if (!lead.proposalAccepted) {
-        actions.push({ label: 'View Proposal', icon: <FileText className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setViewProposalLead(lead); setViewProposalOpen(true); }, isPrimary: true });
-        actions.push({ label: 'Resend', icon: <Send className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openProposalModal(lead); } });
-        actions.push({ label: 'Accept', icon: <CheckCircle className="mr-2 h-4 w-4" />, className: 'text-green-600 focus:text-green-600', onClick: (e) => { e.stopPropagation(); handleAcceptProposal(lead); } });
-        actions.push({ label: 'Reject', icon: <XCircle className="mr-2 h-4 w-4" />, className: 'text-red-600 focus:text-red-600', onClick: (e) => { e.stopPropagation(); handleRejectProposal(lead); } });
+        actions.push({ label: 'View proposal', icon: <FileText className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setViewProposalLead(lead); setViewProposalOpen(true); }, isPrimary: true });
+        actions.push({ label: 'Resend proposal', icon: <Send className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openProposalModal(lead); } });
+        actions.push({ label: 'Mark accepted', icon: <CheckCircle className="mr-2 h-4 w-4" />, className: 'text-success focus:text-success', onClick: (e) => { e.stopPropagation(); handleAcceptProposal(lead); } });
+        actions.push({ label: 'Mark declined', icon: <XCircle className="mr-2 h-4 w-4" />, className: 'text-danger focus:text-danger', onClick: (e) => { e.stopPropagation(); handleRejectProposal(lead); } });
       }
     }
 
@@ -1744,10 +1767,13 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       const { payments, remaining } = paymentSummary(lead);
       const pendingPayment = payments.find(p => ['link sent', 'payment link sent', 'pending verification', 'screenshot uploaded - pending verification', 'screenshot received', 'screenshot uploaded'].includes(p.payment_status.trim().toLowerCase()));
 
+      if (isPendingPaymentVerification(lead) && lead.payment?.paymentId) {
+        actions.push({ label: 'Verify payment', icon: <CheckCircle className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); void handleVerifyPayment(lead); }, isPrimary: true });
+      }
       if (pendingPayment) {
-        actions.push({ label: 'Upload SS', icon: <Upload className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setUploadSSPayment(pendingPayment); setUploadSSOpen(true); }, isPrimary: true });
+        actions.push({ label: 'Upload screenshot', icon: <Upload className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setUploadSSPayment(pendingPayment); setUploadSSOpen(true); }, isPrimary: true });
       } else if (remaining > 0) {
-        actions.push({ label: 'Send Payment Link', icon: <Wallet className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setPaymentLead(lead); setPaymentLinkOpen(true); }, isPrimary: true });
+        actions.push({ label: 'Send payment link', icon: <Wallet className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setPaymentLead(lead); setPaymentLinkOpen(true); }, isPrimary: true });
       }
     }
 
@@ -1765,11 +1791,11 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
 
     if ((lead.proposalAccepted || isPaymentComplete(lead)) && !isEditingOnlyLead(lead) && !isMarketingOnlyLead(lead) && !isAlreadyScheduled) {
       actions.push({ label: scheduledCount === 0 ? 'Schedule Shoot' : 'Schedule Next', icon: <Camera className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openScheduleModal(lead); }, isPrimary: true });
-      actions.push({ label: 'Book Tentatively', icon: <Clock className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openTentativeScheduleModal(lead); } });
+      actions.push({ label: 'Hold a tentative slot', icon: <Clock className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openTentativeScheduleModal(lead); } });
     }
 
     if (activeLeadShoots.length > 0) {
-      actions.push({ label: 'Cancel Shoots / Holds', icon: <XCircle className="mr-2 h-4 w-4" />, className: 'text-red-600 focus:text-red-600', onClick: (e) => { e.stopPropagation(); setCancelShootLead(lead); setCancelShootModalOpen(true); } });
+      actions.push({ label: 'Cancel shoots or holds', icon: <XCircle className="mr-2 h-4 w-4" />, className: 'text-danger focus:text-danger', onClick: (e) => { e.stopPropagation(); setCancelShootLead(lead); setCancelShootModalOpen(true); } });
     }
 
     let primary = actions.find(a => a.isPrimary);
@@ -1786,74 +1812,48 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
 
     const { primary, secondary } = getRowActions(lead);
 
+    const busy = verifyingLeadId === lead.leadId || deletingLeadId === lead.leadId;
+
     return (
-      <div className="flex items-center gap-1">
-        {canEdit && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground hover:text-foreground shrink-0"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditingLead(lead);
-              setEditLeadOpen(true);
-            }}
-          >
-            <Edit className="h-4 w-4" />
+      <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+        {primary && (
+          <Button variant="outline" size="sm" onClick={primary.onClick} disabled={busy}>
+            {busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+            {primary.label}
           </Button>
         )}
-        {canDeleteLeads && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground hover:text-red-600 hover:bg-red-500/10 shrink-0"
-            disabled={deletingLeadId === lead.leadId}
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDeleteLead(lead);
-            }}
-          >
-            {deletingLeadId === lead.leadId ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Trash2 className="h-4 w-4" />
-            )}
-          </Button>
+        {(secondary.length > 0 || canEdit || canDeleteLeads) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`More for ${lead.name}`}>
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {secondary.map((action) => (
+                <DropdownMenuItem key={action.label} onClick={action.onClick} className={action.className}>
+                  {action.label}
+                </DropdownMenuItem>
+              ))}
+              {(canEdit || canDeleteLeads) && secondary.length > 0 && <DropdownMenuSeparator />}
+              {canEdit && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setEditingLead(lead);
+                    setEditLeadOpen(true);
+                  }}
+                >
+                  Edit details
+                </DropdownMenuItem>
+              )}
+              {canDeleteLeads && (
+                <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => void handleDeleteLead(lead)}>
+                  Delete lead
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
-
-        <div className="flex items-center gap-1.5 ml-1">
-          {primary ? (
-            <Button 
-              variant="default" 
-              size="sm" 
-              onClick={primary.onClick} 
-              className="h-8 w-[140px] px-2 text-xs shrink-0"
-              title={primary.label}
-            >
-              <span className="truncate w-full text-center">{primary.label}</span>
-            </Button>
-          ) : (
-            <div className="w-[140px]" />
-          )}
-
-          {secondary.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <MoreVertical className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                {secondary.map((action, i) => (
-                  <DropdownMenuItem key={i} onClick={action.onClick} className={cn("text-xs cursor-pointer", action.className)}>
-                    {action.icon}
-                    {action.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
       </div>
     );
   };
@@ -1864,31 +1864,22 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       header: 'Client',
       sortable: true,
       sortValue: (lead) => lead.name,
-      cell: (lead: any) => (
-        <div className="flex items-center gap-3">
-          <Avatar className="h-9 w-9 overflow-hidden shrink-0">
-            {lead.profileImage ? (
-              <Image src={lead.profileImage} alt={lead.name} fill sizes="36px" className="h-full w-full object-cover" />
-            ) : (
-              <AvatarFallback className="bg-secondary border border-border text-xs font-medium">
-                {lead.name.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()}
-              </AvatarFallback>
-            )}
-          </Avatar>
-          <div>
-            <p className="font-medium">{lead.name}</p>
-            <p className="text-xs text-muted-foreground">{lead.phoneNumber}</p>
-          </div>
+      cell: (lead) => (
+        <div className="min-w-0">
+          <p className="font-medium">{lead.name}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {[lead.whatsapp, lead.servicePitched].filter(Boolean).join(', ') || lead.phoneNumber}
+          </p>
         </div>
       ),
       mobilePrimary: true,
     },
     {
-      key: 'assignedTo',
-      header: 'Assigned To',
+      key: 'stage',
+      header: 'Stage',
       sortable: true,
-      sortValue: (lead) => lead.assignedTo,
-      cell: (lead) => <span className="text-sm">{lead.assignedTo || '—'}</span>,
+      sortValue: (lead) => stageIndex(leadStage(lead)),
+      cell: (lead) => <StageTrack stage={leadStage(lead)} />,
       hideOnMobile: true,
     },
     {
@@ -1898,16 +1889,36 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       mobileHighlight: true,
     },
     {
-      key: 'remaining',
-      header: 'Remaining',
-      cell: (lead) => <span className="tabular-nums">{formatINR(paymentSummary(lead).remaining)}</span>,
+      key: 'value',
+      header: 'Value',
+      sortable: true,
+      sortValue: (lead) => parseCost(lead.cost),
+      cell: (lead) => {
+        const cost = parseCost(lead.cost);
+        const { remaining } = paymentSummary(lead);
+        if (!cost) return <span className="text-muted-foreground">Not quoted</span>;
+        return (
+          <div className="tabular-nums">
+            <p className="font-medium">{formatINR(cost)}</p>
+            {lead.proposalAccepted && (
+              <p className="text-xs text-muted-foreground">{remaining > 0 ? `${formatINR(remaining)} due` : 'Fully paid'}</p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'assignedTo',
+      header: 'Rep',
+      sortable: true,
+      sortValue: (lead) => lead.assignedTo,
+      cell: (lead) => lead.assignedTo || 'Unassigned',
       hideOnMobile: true,
     },
     {
       key: 'action',
-      header: 'Actions',
+      header: '',
       cell: (lead) => renderActions(lead),
-      className: 'w-auto',
       mobileFooter: true,
     },
   ];
@@ -1928,12 +1939,12 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     },
     {
       key: 'details',
-      header: 'Addon Details',
+      header: 'Extras used',
       cell: (shoot) => (
         <div className="text-xs space-y-0.5">
-          {shoot.extraCamera && shoot.extraCamera !== '0' && <p>Extra Camera: {shoot.extraCamera}</p>}
-          {shoot.extraTeleprompter && shoot.extraTeleprompter !== '0' && <p>Teleprompter: {shoot.extraTeleprompter}</p>}
-          {shoot.extraDurationHours && shoot.extraDurationHours !== '0' && <p>Extra Hrs: {shoot.extraDurationHours}</p>}
+          {shoot.extraCamera && shoot.extraCamera !== '0' && <p>Extra cameras: {shoot.extraCamera}</p>}
+          {shoot.extraTeleprompter && shoot.extraTeleprompter !== '0' && <p>Extra teleprompter: {shoot.extraTeleprompter}</p>}
+          {shoot.extraDurationHours && shoot.extraDurationHours !== '0' && <p>Extra hours: {shoot.extraDurationHours}</p>}
         </div>
       ),
     },
@@ -1944,9 +1955,9 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       cell: (shoot) => {
         const status = (shoot.addonPaymentStatus || 'pending').toLowerCase();
         let badgeVariant: 'default' | 'outline' | 'secondary' = 'outline';
-        let label = 'Pending Price';
-        if (status === 'price_set') { badgeVariant = 'secondary'; label = 'Price Set'; }
-        if (status === 'screenshot_received') { badgeVariant = 'default'; label = 'Screenshot Uploaded'; }
+        let label = 'Needs a price';
+        if (status === 'price_set') { badgeVariant = 'secondary'; label = 'Price sent'; }
+        if (status === 'screenshot_received') { badgeVariant = 'default'; label = 'Screenshot received'; }
         if (status === 'verified') { badgeVariant = 'default'; label = 'Verified'; }
 
         return (
@@ -1956,8 +1967,8 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
               <span className="text-xs font-medium tabular-nums">{formatINR(Number(shoot.additionalCost))}</span>
             )}
             {shoot.addonScreenshot && (
-              <a href={shoot.addonScreenshot} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-[10px] text-blue-500 hover:underline inline-flex items-center">
-                <ExternalLink className="h-3 w-3 mr-0.5" /> View SS
+              <a href={shoot.addonScreenshot} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-[11px] text-info hover:underline inline-flex items-center">
+                <ExternalLink className="h-3 w-3 mr-0.5" /> View screenshot
               </a>
             )}
           </div>
@@ -1979,11 +1990,11 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 disabled={status === 'price_set'}
                 onClick={(e) => { e.stopPropagation(); setAddonShoot(shoot); setAddonPriceOpen(true); }}
               >
-                {status === 'price_set' ? 'Addon Price Set' : 'Set Addon Price'}
+                {status === 'price_set' ? 'Price sent' : 'Set price'}
               </Button>
             )}
             {status === 'screenshot_received' && user && ['manager', 'sales', 'admin', 'super_admin'].includes((user.role ?? '').toLowerCase()) && (
-              <Button size="sm" variant="outline" className="border-green-500/40 text-green-600 hover:bg-green-500/10 text-xs h-8"
+              <Button size="sm" variant="outline" className=""
                 disabled={verifyingAddonId === shoot.shootId}
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -1995,7 +2006,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                       body: JSON.stringify({ shootId: shoot.shootId, addonPaymentStatus: 'verified', verified_by: user.name, verified_at: new Date().toISOString() })
                     });
                     if (!res.ok) throw new Error('Failed to verify addon');
-                    toast.success('Addon verified!');
+                    toast.success('Add-on verified');
                     await refreshShoots(true);
                   } catch (error) {
                     toast.error('Failed to verify addon');
@@ -2005,7 +2016,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 }}
               >
                 {verifyingAddonId === shoot.shootId ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                Verify Addon
+                Verify payment
               </Button>
             )}
           </div>
@@ -2048,17 +2059,17 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         let status = (edit.addonPaymentStatus || 'pending').toLowerCase();
         
         let badgeVariant: 'default' | 'outline' | 'secondary' = 'outline';
-        let label = 'Pending Price';
+        let label = 'Needs a price';
         if (status === 'price_set') { badgeVariant = 'secondary'; label = 'Link Sent'; }
-        if (status === 'screenshot_received') { badgeVariant = 'default'; label = 'Screenshot Uploaded'; }
+        if (status === 'screenshot_received') { badgeVariant = 'default'; label = 'Screenshot received'; }
         if (status === 'verified') { badgeVariant = 'default'; label = 'Verified'; }
 
         return (
           <div className="flex flex-col items-start gap-1">
             <Badge variant={badgeVariant}>{label}</Badge>
             {edit.addonScreenshot && status !== 'verified' && (
-              <a href={edit.addonScreenshot} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-[10px] text-blue-500 hover:underline inline-flex items-center">
-                <ExternalLink className="h-3 w-3 mr-0.5" /> View SS
+              <a href={edit.addonScreenshot} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-[11px] text-info hover:underline inline-flex items-center">
+                <ExternalLink className="h-3 w-3 mr-0.5" /> View screenshot
               </a>
             )}
           </div>
@@ -2085,7 +2096,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
               </Button>
             )}
             {status === 'screenshot_received' && user && ['manager', 'sales', 'admin', 'super_admin'].includes((user.role ?? '').toLowerCase()) && (
-              <Button size="sm" variant="outline" className="border-green-500/40 text-green-600 hover:bg-green-500/10 text-xs h-8"
+              <Button size="sm" variant="outline" className=""
                 disabled={verifyingRevisionId === edit.editId}
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -2116,26 +2127,22 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     }
   ];
 
-  const totalLeads = salesLeads.length;
-  const proposalsSent = salesLeads.filter(
-    (lead) => lead.status === 'Proposal Sent' || String(lead.proposalSent).toLowerCase() === 'true'
-  ).length;
-  const totalPipeline = salesLeads.reduce((sum, lead) => sum + parseCost(lead.cost), 0);
-  const acceptedValue = salesLeads
-    .reduce((sum, lead) => sum + paymentSummary(lead).totalCollected, 0);
-
-  const totalUpsells = salesLeads.filter((l) => l.leadType === 'upsell').length;
-  const upsellPercentage = totalLeads > 0 ? ((totalUpsells / totalLeads) * 100).toFixed(1) : 0;
-
-  const pipelineStatuses = [
-    'New Lead',
-    'Proposal Sent',
-    'Proposal Accepted',
-    'Shoot Scheduled',
-    'Editing',
-    'Draft Sent',
-    'Delivered',
-  ];
+  const addonNeedsAction = (item: { addonPaymentStatus?: string }) =>
+    ['pending', 'screenshot_received'].includes((item.addonPaymentStatus || 'pending').toLowerCase());
+  const pendingVerifications = salesLeads.filter(isPendingPaymentVerification).length;
+  const paymentsWaiting =
+    pendingVerifications +
+    shootsWithAddons.filter(addonNeedsAction).length +
+    revisionWithAddons.filter(addonNeedsAction).length;
+  const quotedLeads = salesLeads
+    .filter((lead) => lead.proposalAccepted && parseCost(lead.cost) > 0)
+    .sort((a, b) => Number(isPendingPaymentVerification(b)) - Number(isPendingPaymentVerification(a)));
+  const collectedTotal = salesLeads.reduce((sum, lead) => sum + paymentSummary(lead).totalCollected, 0);
+  const outstandingTotal = quotedLeads.reduce((sum, lead) => sum + paymentSummary(lead).remaining, 0);
+  // Read the open lead from the live list so the panel updates after an action.
+  const openLead = paymentHistoryLead
+    ? leads.find((lead) => lead.leadId === paymentHistoryLead.leadId) ?? null
+    : null;
 
   if (loading) return <SalesShimmer />;
 
@@ -2143,227 +2150,180 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     <TooltipProvider delayDuration={200}>
     <div>
       <PageHeader
-        title="Sales"
-        description="Lead intake, proposals, and payment tracking"
+        title="Leads"
+        description="New business, from first enquiry to paid and booked"
         actions={
-          <div className="flex items-center gap-2">
+          <>
             {user?.role === 'super_admin' && (
-              <Button size="sm" variant="outline" onClick={() => {
-                import('@/lib/export').then(({ exportToExcel }) => exportToExcel(leads, 'sales_data'));
-              }}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  import('@/lib/export').then(({ exportToExcel }) => exportToExcel(leads, 'sales_data'));
+                }}
+              >
                 <Download className="mr-1.5 h-4 w-4" />
                 Export
               </Button>
             )}
-            <Button size="sm" onClick={() => setLeadOpen(true)}>
+            <Button onClick={() => setLeadOpen(true)}>
               <Plus className="mr-1.5 h-4 w-4" />
-              New Lead
+              Add lead
             </Button>
-          </div>
+          </>
         }
       />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-        <StatCard title="Total Leads" value={totalLeads} icon={Users} />
-        <StatCard title="Proposals Sent" value={proposalsSent} icon={FileText} />
-        <StatCard title="Pipeline Value" value={formatINR(totalPipeline)} icon={TrendingUp} />
-        <StatCard title="Collected" value={formatINR(acceptedValue)} icon={Wallet} />
-      </div>
-
-      <Tabs defaultValue="leads">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as SalesTab)}>
         <div className="tabs-scroll-container">
           <TabsList className="flex w-max min-w-full">
-            <TabsTrigger value="leads" className="shrink-0">Leads</TabsTrigger>
-            <TabsTrigger value="pipeline" className="shrink-0">Pipeline</TabsTrigger>
-            <TabsTrigger value="payments" className="shrink-0">Payments</TabsTrigger>
-            <TabsTrigger value="calendar" className="shrink-0">Calendar</TabsTrigger>
-            <TabsTrigger value="sales-target" className="shrink-0">Sales Target</TabsTrigger>
+            <TabsTrigger value="leads">Pipeline</TabsTrigger>
+            <TabsTrigger value="payments">
+              Payments
+              {paymentsWaiting > 0 && (
+                <span className="ml-1.5 rounded-full bg-warning/15 px-1.5 text-xs tabular-nums text-warning">{paymentsWaiting}</span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="calendar">Calendar</TabsTrigger>
+            <TabsTrigger value="targets">Targets</TabsTrigger>
           </TabsList>
         </div>
 
-        <TabsContent value="leads" className="mt-4 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="tabs-scroll-container rounded-lg border border-border p-1">
-              <div className="flex gap-1 w-max">
-              {FILTER_TABS.map((tab) => {
-                let count = 0;
-                let showCount = false;
-                
-                if (tab.value === 'addons_payments') {
-                  const needsAction = (item: any) => {
-                    const status = (item.addonPaymentStatus || 'pending').toLowerCase();
-                    return status === 'pending' || status === 'screenshot_received';
-                  };
-                  count = shootsWithAddons.filter(needsAction).length + revisionWithAddons.filter(needsAction).length;
-                  showCount = true;
-                } else if (tab.value === 'all') {
-                  count = salesLeads.filter(l => isPendingPaymentVerification(l)).length;
-                  showCount = true;
-                }
-
-                return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => setFilterTab(tab.value)}
-                  className={cn(
-                    'rounded-md px-3 py-1.5 text-sm font-medium transition-colors relative flex items-center',
-                    filterTab === tab.value
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50'
-                  )}
-                >
-                  {tab.label}
-                  {showCount && count > 0 && (
-                    <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-blue-500 rounded-full shadow-sm shadow-blue-500/20">
-                      {count}
-                    </span>
-                  )}
-                </button>
-                );
-              })}
-              </div>
+        <TabsContent value="leads" className="mt-5 space-y-4">
+          <StageStrip counts={countByStage(matchingLeads, leadStage)} value={stage} onSelect={setStage} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <FilterChips<LeadFilter>
+              label="Filter leads"
+              value={leadFilter}
+              onChange={setLeadFilter}
+              options={[
+                { value: 'all', label: 'All leads' },
+                { value: 'verify', label: 'Payment to verify', count: pendingVerifications },
+                { value: 'declined', label: 'Declined', count: salesLeads.filter((l) => l.status === 'Proposal Revoked').length },
+              ]}
+            />
+            <div className="flex items-center gap-1">
+              <FilterChips<'list' | 'board'>
+                label="View"
+                value={leadView}
+                onChange={setLeadView}
+                options={[
+                  { value: 'list', label: 'List' },
+                  { value: 'board', label: 'Board' },
+                ]}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Refresh leads"
+                onClick={() => refreshLeads(false, true)}
+                disabled={refreshing}
+              >
+                <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              onClick={() => refreshLeads(false, true)}
-              disabled={refreshing}
-            >
-              <RefreshCw className={cn('mr-1.5 h-4 w-4', refreshing && 'animate-spin')} />
-              Refresh
-            </Button>
           </div>
 
-          {filterTab === 'addons_payments' ? (
-            <div className="space-y-8">
-              <div>
-                <h3 className="text-lg font-medium mb-3">Shoot Addons</h3>
-                <DataTable
-                  data={shootsWithAddons}
-                  columns={addonColumns}
-                  searchKeys={['clientName']}
-                  searchPlaceholder="Search shoot addons..."
-                />
-              </div>
-              <div>
-                <h3 className="text-lg font-medium mb-3">Revision Addons</h3>
-                <DataTable
-                  data={revisionWithAddons}
-                  columns={revisionAddonColumns}
-                  searchKeys={['clientName']}
-                  searchPlaceholder="Search revision addons..."
-                />
-              </div>
-            </div>
-          ) : (
+          {leadView === 'list' ? (
             <DataTable
-              data={filteredLeads}
+              data={visibleLeads}
               columns={columns}
-              searchKeys={['name', 'phoneNumber']}
-              searchPlaceholder="Search by client name or phone..."
+              searchKeys={['name', 'whatsapp', 'phoneNumber', 'clientEmail']}
+              searchPlaceholder="Search name, email or phone"
+              emptyMessage={salesLeads.length === 0 ? 'No leads yet. Add your first one.' : 'No leads match these filters.'}
               onRowClick={setPaymentHistoryLead}
             />
+          ) : (
+            <div className="overflow-x-auto pb-2">
+              <div className="flex min-w-max gap-3">
+                {STAGES.filter((item) => !stage || item.id === stage).map((item) => {
+                  const items = matchingLeads.filter((lead) => leadStage(lead) === item.id);
+                  return (
+                    <section key={item.id} aria-label={item.label} className="w-60 rounded-lg bg-muted p-2">
+                      <h3 className="flex justify-between px-1.5 pb-2 pt-1 font-medium">
+                        {item.label}
+                        <span className="tabular-nums text-muted-foreground">{items.length}</span>
+                      </h3>
+                      <div className="space-y-2">
+                        {items.map((lead) => (
+                          <button
+                            key={lead.id}
+                            type="button"
+                            onClick={() => setPaymentHistoryLead(lead)}
+                            className="block w-full rounded-md border bg-card p-3 text-left transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span className="block truncate font-medium">{lead.name}</span>
+                            <span className="block truncate text-[13px] text-muted-foreground">
+                              {lead.servicePitched || 'No service yet'}
+                            </span>
+                            <span className="mt-2 flex justify-between gap-2 text-[13px]">
+                              <span className="tabular-nums">{lead.cost ? formatINR(parseCost(lead.cost)) : 'Not quoted'}</span>
+                              <span className="truncate text-muted-foreground">{lead.assignedTo}</span>
+                            </span>
+                          </button>
+                        ))}
+                        {items.length === 0 && <p className="px-1.5 pb-2 text-[13px] text-muted-foreground">Empty</p>}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </TabsContent>
 
-        <TabsContent value="pipeline" className="mt-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-            {pipelineStatuses.map((status) => {
-              const items = salesLeads.filter((lead) => lead.status === status);
-              return (
-                <Card key={status}>
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-sm font-medium">{status}</CardTitle>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {items.length}
-                      </span>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-2">
-                    {items.length === 0 ? (
-                      <p className="text-xs text-muted-foreground py-4 text-center">No items</p>
-                    ) : (
-                      items.map((lead) => (
-                        <div
-                          key={lead.id}
-                          className="rounded-md border border-border p-2.5 cursor-pointer hover:bg-secondary/50 transition-colors"
-                          onClick={() => openProposalModal(lead)}
-                        >
-                          <p className="text-sm font-medium truncate">{lead.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {lead.servicePitched || 'No service pitched'}
-                          </p>
-                          <div className="flex items-center justify-between mt-1.5">
-                            <span className="text-xs tabular-nums">
-                              {lead.cost ? formatINR(parseCost(lead.cost)) : '—'}
-                            </span>
-                            <LeadStatusBadge status={lead.status} />
-                          </div>
-                          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                            Remaining: {formatINR(paymentSummary(lead).remaining)}
-                          </p>
-                        </div>
-                      ))
-                    )}
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
+        <TabsContent value="payments" className="mt-5 space-y-8">
+          <section>
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <StatCard title="Collected" value={formatINR(collectedTotal)} />
+              <StatCard title="Still to collect" value={formatINR(outstandingTotal)} />
+              <StatCard title="Payments to verify" value={pendingVerifications} className="col-span-2 sm:col-span-1" />
+            </div>
+            <DataTable
+              data={quotedLeads}
+              columns={[
+                columns[0],
+                {
+                  key: 'cost',
+                  header: 'Price',
+                  sortable: true,
+                  sortValue: (lead) => parseCost(lead.cost),
+                  cell: (lead) => <span className="tabular-nums">{formatINR(parseCost(lead.cost))}</span>,
+                  hideOnMobile: true,
+                },
+                {
+                  key: 'due',
+                  header: 'Due',
+                  sortable: true,
+                  sortValue: (lead) => paymentSummary(lead).remaining,
+                  cell: (lead) => <span className="font-medium tabular-nums">{formatINR(paymentSummary(lead).remaining)}</span>,
+                },
+                {
+                  key: 'payment',
+                  header: 'Latest payment',
+                  mobileHighlight: true,
+                  cell: (lead) => <PaymentStatusIndicator lead={lead} />,
+                },
+                columns[columns.length - 1],
+              ]}
+              searchKeys={['name', 'phoneNumber']}
+              searchPlaceholder="Search name or phone"
+              emptyMessage="No accepted proposals with a price yet."
+              onRowClick={setPaymentHistoryLead}
+            />
+          </section>
+          <section>
+            <h2 className="text-[15px] font-semibold">Shoot add-ons</h2>
+            <p className="mb-3 text-muted-foreground">Extra hours or equipment used on the day, billed separately.</p>
+            <DataTable data={shootsWithAddons} columns={addonColumns} emptyMessage="No shoot add-ons to bill." />
+          </section>
+          <section>
+            <h2 className="text-[15px] font-semibold">Extra revisions</h2>
+            <p className="mb-3 text-muted-foreground">Changes beyond the free revision limit.</p>
+            <DataTable data={revisionWithAddons} columns={revisionAddonColumns} emptyMessage="No extra revisions to bill." />
+          </section>
         </TabsContent>
 
-        <TabsContent value="payments" className="mt-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Payment Status</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                data={salesLeads.filter((lead) => parseCost(lead.cost) > 0)}
-                columns={[
-                  {
-                    key: 'client',
-                    header: 'Client',
-                    mobilePrimary: true,
-                    cell: (lead) => <span className="font-medium">{lead.name}</span>,
-                  },
-                  {
-                    key: 'cost',
-                    header: 'Quoted Cost',
-                    cell: (lead) => (
-                      <span className="tabular-nums">{formatINR(parseCost(lead.cost))}</span>
-                    ),
-                    hideOnMobile: true,
-                  },
-                  {
-                    key: 'status',
-                    header: 'Status',
-                    mobileHighlight: true,
-                    cell: (lead) => renderStatusCell(lead),
-                  },
-                  {
-                    key: 'accepted',
-                    header: 'Proposal',
-                    cell: (lead) =>
-                      lead.proposalAccepted ? (
-                        <span className="text-xs font-medium text-green-600">✅ Accepted</span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">Pending</span>
-                      ),
-                    hideOnMobile: true,
-                  },
-                ]}
-                searchKeys={['name', 'phoneNumber']}
-                searchPlaceholder="Search..."
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="calendar" className="mt-4">
+        <TabsContent value="calendar" className="mt-5">
           <SalesCalendar
             shoots={shoots.filter((s) => !['cancelled', 'conflict'].includes(s.bookingStatus ?? ''))}
             onReschedule={(shoot) => setRescheduleShoot(shoot)}
@@ -2371,10 +2331,9 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
           />
         </TabsContent>
 
-        <TabsContent value="sales-target" className="mt-4">
+        <TabsContent value="targets" className="mt-5">
           <SalesTargetTab salesMembers={salesMembers} />
         </TabsContent>
-
       </Tabs>
 
       <SendProposalDialog
@@ -2422,116 +2381,105 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         }}
       />
 
-      <Dialog open={Boolean(paymentHistoryLead)} onOpenChange={(open) => !open && setPaymentHistoryLead(null)}>
-        <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Payment History</DialogTitle>
-            <DialogDescription>
-              {paymentHistoryLead ? `${paymentHistoryLead.name} • ${formatINR(parseCost(paymentHistoryLead.cost))}` : ''}
-            </DialogDescription>
-          </DialogHeader>
-          {paymentHistoryLead && (() => {
-            const { payments, totalCollected, remaining } = paymentSummary(paymentHistoryLead);
+      <Sheet open={Boolean(openLead)} onOpenChange={(open) => !open && setPaymentHistoryLead(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          {openLead && (() => {
+            const { payments, totalCollected, remaining } = paymentSummary(openLead);
+            const leadShoots = shoots.filter(
+              (s) => s.leadId === openLead.leadId && !isEditingOnlyShoot(s) && !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
+            );
+            const deliverables = salesDeliverableSummary(openLead);
             return (
-              <div className="space-y-4">
-                {loadingPaymentHistory ? (
-                  <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-                ) : payments.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">No payment installments recorded yet.</p>
-                ) : (
-                  <div className="space-y-4 border-l-2 border-border ml-2 pl-5">
-                    {payments.map((payment, index) => {
-                      const date = payment.verified_at || payment.payment_link_sent_at;
-                      return (
-                        <div key={payment.payment_id || `${payment.lead_id}-${index}`} className="relative rounded-md border border-border p-3">
-                          <span className="absolute -left-[1.85rem] top-4 h-3 w-3 rounded-full border-2 border-background bg-primary" />
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="font-medium">{payment.installment_label}</p>
-                                {payment.upsell_type && (
-                                  <UpsellTypeBadge type={payment.upsell_type} />
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground">{date ? new Date(date).toLocaleDateString('en-IN') : 'Date unavailable'}</p>
-                            </div>
-                            <p className="font-medium tabular-nums">{formatINR(payment.amount)}</p>
-                          </div>
-                          <div className="mt-2 flex flex-wrap gap-2">
-                             <Badge variant={payment.payment_mode === 'Cash' ? 'secondary' : 'outline'}>{payment.payment_mode}</Badge>
-                             <Badge variant="outline">{payment.payment_status || 'Pending'}</Badge>
-                           </div>
-                           {payment.cash_collected_by && (
-                             <p className="mt-2 text-xs text-muted-foreground">Collected by: {payment.cash_collected_by}</p>
-                           )}
-                           {payment.utr_number && payment.utr_number !== 'Not provided' && (
-                             <p className="mt-1 text-xs text-muted-foreground">UTR / Ref: {payment.utr_number}</p>
-                           )}
-                           {payment.screenshot_url && (
-                             <a
-                               href={payment.screenshot_url}
-                               target="_blank"
-                               rel="noopener noreferrer"
-                               onClick={(e) => e.stopPropagation()}
-                               className="mt-2 inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 hover:bg-amber-500/20 transition-colors"
-                             >
-                               <ExternalLink className="h-3 w-3" />
-                               View Payment Screenshot
-                             </a>
-                           )}
-                           {/* Show Verify button for installments pending verification */}
-                           {['screenshot received', 'screenshot uploaded', 'pending verification', 'screenshot uploaded - pending verification'].includes(
-                             (payment.payment_status ?? '').trim().toLowerCase()
-                           ) && user && ['manager', 'sales', 'admin', 'super_admin'].includes((user.role ?? '').toLowerCase()) && (
-                             <Button
-                               size="sm"
-                               variant="outline"
-                               className="mt-2 h-7 border-amber-500/40 text-amber-600 hover:bg-amber-500/10 text-xs"
-                               disabled={verifyingLeadId === paymentHistoryLead?.leadId}
-                               onClick={async (e) => {
-                                 e.stopPropagation();
-                                 if (!paymentHistoryLead || !payment.payment_id) return;
-                                 setVerifyingLeadId(paymentHistoryLead.leadId);
-                                 try {
-                                   const res = await authFetch(`/api/payments/${payment.payment_id}/verify`, {
-                                     method: 'PUT',
-                                     headers: { 'Content-Type': 'application/json' },
-                                     body: JSON.stringify({
-                                       paymentStatus: 'Payment Verified',
-                                       verifiedBy: user.name,
-                                       verifiedAt: new Date().toISOString(),
-                                     }),
-                                   });
-                                   if (!res.ok) throw new Error('Failed to verify');
-                                   toast.success('Payment verified!');
-                                   await Promise.all([refreshLeads(true), refreshPaymentHistory(true)]);
-                                 } catch {
-                                   toast.error('Failed to verify payment');
-                                 } finally {
-                                   setVerifyingLeadId(null);
-                                 }
-                               }}
-                             >
-                               {verifyingLeadId === paymentHistoryLead?.leadId ? (
-                                 <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                               ) : null}
-                               Verify Payment
-                             </Button>
-                           )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-3 rounded-md bg-muted p-3 text-sm tabular-nums">
-                  <div><p className="text-muted-foreground">Total collected</p><p className="font-medium">{formatINR(totalCollected)}</p></div>
-                  <div><p className="text-muted-foreground">Remaining</p><p className="font-medium">{formatINR(remaining)}</p></div>
+              <>
+                <SheetHeader>
+                  <SheetTitle>{openLead.name}</SheetTitle>
+                  <SheetDescription>
+                    {[openLead.whatsapp, openLead.servicePitched].filter(Boolean).join(', ') || 'New lead'}
+                  </SheetDescription>
+                </SheetHeader>
+                <StageTrack stage={leadStage(openLead)} labels className="mt-6" />
+                <div className="mt-6 flex items-center justify-between gap-3 rounded-lg bg-muted px-4 py-3">
+                  {renderStatusCell(openLead)}
+                  {renderActions(openLead)}
                 </div>
-              </div>
+                <dl className="mt-6 grid grid-cols-[7rem_1fr] gap-y-2">
+                  <dt className="text-muted-foreground">Price</dt>
+                  <dd className="tabular-nums">{parseCost(openLead.cost) ? formatINR(parseCost(openLead.cost)) : 'Not quoted'}</dd>
+                  <dt className="text-muted-foreground">Phone</dt>
+                  <dd>{openLead.phoneNumber || 'Not set'}</dd>
+                  <dt className="text-muted-foreground">Email</dt>
+                  <dd className="break-all">{openLead.clientEmail || 'Not set'}</dd>
+                  <dt className="text-muted-foreground">Sales rep</dt>
+                  <dd>{openLead.assignedTo || 'Unassigned'}</dd>
+                  {openLead.proposalSent && deliverables.length > 0 && (
+                    <>
+                      <dt className="text-muted-foreground">Deliverables</dt>
+                      <dd>{deliverables.join(', ')}</dd>
+                    </>
+                  )}
+                  {openLead.salesNotes && (
+                    <>
+                      <dt className="text-muted-foreground">Notes</dt>
+                      <dd className="whitespace-pre-wrap">{openLead.salesNotes}</dd>
+                    </>
+                  )}
+                </dl>
+                <h3 className="mb-3 mt-8 text-[15px] font-semibold">Shoots</h3>
+                {leadShoots.length === 0 ? (
+                  <p className="text-muted-foreground">No shoot booked.</p>
+                ) : (
+                  <ul className="divide-y border-y">
+                    {leadShoots.map((shoot) => (
+                      <li key={shoot.id} className="flex items-center justify-between gap-3 py-3">
+                        <span>
+                          <span className="block font-medium">{formatDate(shoot.shootDate)}</span>
+                          <span className="block text-[13px] text-muted-foreground">
+                            {formatTime12Hour(shoot.shootStartTime)}, {shoot.shootMemberName || 'no crew assigned'}
+                          </span>
+                        </span>
+                        {shoot.bookingStatus === 'tentative' && <Badge variant="outline">Tentative</Badge>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <h3 className="mb-3 mt-8 text-[15px] font-semibold">Payments</h3>
+                {loadingPaymentHistory ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                ) : (
+                  <PaymentHistory
+                    payments={payments}
+                    cost={parseCost(openLead.cost)}
+                    totals={{ collected: totalCollected, remaining }}
+                    saleTypeById={
+                      new Map(
+                        payments
+                          .filter((p) => p.upsell_crosssell_id && p.upsell_type)
+                          .map((p) => [String(p.upsell_crosssell_id), p.upsell_type as SaleType])
+                      )
+                    }
+                    renderAction={(payment: PaymentInstallment) =>
+                      ['screenshot received', 'screenshot uploaded', 'pending verification', 'screenshot uploaded - pending verification'].includes(
+                        (payment.payment_status ?? '').trim().toLowerCase()
+                      ) && ['manager', 'sales', 'admin', 'super_admin'].includes((user?.role ?? '').toLowerCase()) ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mt-2"
+                          disabled={verifyingLeadId === openLead.leadId}
+                          onClick={() => void verifyInstallment(openLead, payment)}
+                        >
+                          {verifyingLeadId === openLead.leadId && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                          Verify payment
+                        </Button>
+                      ) : null
+                    }
+                  />
+                )}
+              </>
             );
           })()}
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
 
       <ScheduleShootDialog
         open={scheduleOpen}
@@ -2576,8 +2524,8 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       <Sheet open={leadOpen} onOpenChange={handleLeadOpenChange}>
         <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
           <SheetHeader>
-            <SheetTitle>New Lead</SheetTitle>
-            <SheetDescription>Capture a new lead from WhatsApp Business</SheetDescription>
+            <SheetTitle>Add lead</SheetTitle>
+            <SheetDescription>Add one enquiry, or import a list. For someone who already bought from you, use Clients.</SheetDescription>
           </SheetHeader>
 
           {/* Mode toggle */}
@@ -2593,7 +2541,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
               )}
             >
               <Plus className="h-3.5 w-3.5" />
-              Manual Entry
+              One lead
             </button>
             <button
               type="button"
@@ -2606,7 +2554,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
               )}
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
-              Bulk Upload
+              Import a file
             </button>
           </div>
 
@@ -2614,27 +2562,27 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
           {leadSheetMode === 'manual' && (
             <form onSubmit={handleCreateLead} className="space-y-4 mt-5">
               <div className="space-y-2">
-                <Label htmlFor="company">Company Name</Label>
+                <Label htmlFor="company">Company or show name</Label>
                 <Input id="company" name="company" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="contact">Contact Number</Label>
+                <Label htmlFor="contact">Phone</Label>
                 <Input id="contact" name="contact" placeholder="+91 ..." />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="whatsapp">Client Name</Label>
+                <Label htmlFor="whatsapp">Contact person</Label>
                 <Input id="whatsapp" name="whatsapp" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="clientEmail">Client Email</Label>
+                <Label htmlFor="clientEmail">Email</Label>
                 <Input id="clientEmail" name="clientEmail" type="email" placeholder="client@example.com" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="cost">Cost in ₹</Label>
+                <Label htmlFor="cost">Price in ₹</Label>
                 <Input id="cost" name="cost" type="number" min="0" step="0.01" placeholder="0" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="assignTo">Assign To</Label>
+                <Label htmlFor="assignTo">Sales rep</Label>
                 <Select value={assignedTo} onValueChange={setAssignedTo} name="assignTo">
                   <SelectTrigger id="assignTo">
                     <SelectValue placeholder="Select sales member" />
@@ -2649,7 +2597,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="reachoutDone">Reachout Done</Label>
+                <Label htmlFor="reachoutDone">Contacted already?</Label>
                 <Select value={reachoutDone} onValueChange={(v) => setReachoutDone(v as 'yes' | 'no')}>
                   <SelectTrigger>
                     <SelectValue />
@@ -2666,7 +2614,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 </Button>
                 <Button type="submit" disabled={creatingLead}>
                   {creatingLead ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Plus className="mr-1.5 h-4 w-4" />}
-                  Create Lead
+                  Add lead
                 </Button>
               </SheetFooter>
             </form>
@@ -2676,7 +2624,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
           {leadSheetMode === 'bulk' && (
             <div className="mt-5 space-y-5">
               {/* Info banner */}
-              <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-sm text-blue-700 dark:text-blue-300 space-y-1">
+              <div className="rounded-lg border border-info/30 bg-info/10 px-4 py-3 text-sm text-info space-y-1">
                 <p className="font-medium flex items-center gap-1.5"><AlertCircle className="h-4 w-4 shrink-0" />Supported columns</p>
                 <p className="text-xs leading-relaxed">
                   All fields are optional:<br />
@@ -2687,13 +2635,13 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
               {/* Template download */}
               <Button variant="outline" size="sm" className="w-full gap-2" onClick={downloadTemplate}>
                 <Download className="h-4 w-4" />
-                Download Template (CSV)
+                Download template (CSV)
               </Button>
 
               {/* File drop zone */}
               <div
                 className={cn(
-                  'relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed py-10 gap-3 transition-colors cursor-pointer',
+                  'relative flex flex-col items-center justify-center rounded-lg border-2 border-dashed py-10 gap-3 transition-colors cursor-pointer',
                   bulkParsing ? 'border-primary/60 bg-primary/5' : 'border-border hover:border-primary/60 hover:bg-muted/40'
                 )}
                 onClick={() => !bulkParsing && !bulkUploading && fileInputRef.current?.click()}
@@ -2779,29 +2727,29 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                       </thead>
                       <tbody>
                         {bulkRows.map((row, idx) => (
-                          <tr key={idx} className={cn('border-t border-border', row._status === 'error' && 'bg-red-500/5', row._status === 'skipped' && 'bg-amber-500/5')}>
+                          <tr key={idx} className={cn('border-t border-border', row._status === 'error' && 'bg-danger/5', row._status === 'skipped' && 'bg-warning/5')}>
                             <td className="px-3 py-2 text-muted-foreground">{idx + 1}</td>
                             <td className="px-3 py-2 font-medium max-w-[120px] truncate">
-                              {row.company || <span className="text-red-500">Missing</span>}
+                              {row.company || <span className="text-danger">Missing</span>}
                             </td>
                             <td className="px-3 py-2 text-muted-foreground max-w-[110px] truncate">
-                              {row.contact || <span className="text-red-500">Missing</span>}
+                              {row.contact || <span className="text-danger">Missing</span>}
                             </td>
                             <td className="px-3 py-2 text-muted-foreground max-w-[120px] truncate">
-                              {row.clientEmail ? row.clientEmail : <span className="text-red-500 font-medium">Missing</span>}
+                              {row.clientEmail ? row.clientEmail : <span className="text-danger font-medium">Missing</span>}
                             </td>
                             <td className="px-3 py-2">
                               {row._status === 'pending' && <span className="inline-block h-2 w-2 rounded-full bg-muted-foreground/40" />}
                               {row._status === 'uploading' && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
-                              {row._status === 'success' && <CheckCircle className="h-3.5 w-3.5 text-green-500" />}
+                              {row._status === 'success' && <CheckCircle className="h-3.5 w-3.5 text-success" />}
                               {row._status === 'skipped' && (
                                 <span title="Duplicate — skipped">
-                                  <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
+                                  <AlertCircle className="h-3.5 w-3.5 text-warning" />
                                 </span>
                               )}
                               {row._status === 'error' && (
                                 <span title={row._error}>
-                                  <XCircle className="h-3.5 w-3.5 text-red-500" />
+                                  <XCircle className="h-3.5 w-3.5 text-danger" />
                                 </span>
                               )}
                             </td>
@@ -2815,7 +2763,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                   {bulkRows.some(r => r._status === 'error') && (
                     <div className="space-y-1 max-h-32 overflow-y-auto">
                       {bulkRows.filter(r => r._status === 'error').slice(0, 20).map((r, i) => (
-                        <p key={i} className="text-xs text-red-500">
+                        <p key={i} className="text-xs text-danger">
                           Row {bulkRows.indexOf(r) + 1} ({r.company || r.contact}): {r._error}
                         </p>
                       ))}
@@ -2830,9 +2778,9 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                     <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm space-y-1">
                       <p className="font-medium">Upload complete</p>
                       <div className="flex flex-wrap gap-3 text-xs">
-                        <span className="text-green-600">✅ {bulkSummary.success} created</span>
-                        {bulkSummary.skipped > 0 && <span className="text-amber-600">⏭ {bulkSummary.skipped} skipped (duplicates)</span>}
-                        {bulkSummary.errors > 0 && <span className="text-red-600">❌ {bulkSummary.errors} failed</span>}
+                        <span className="text-success">{bulkSummary.success} created</span>
+                        {bulkSummary.skipped > 0 && <span className="text-warning">{bulkSummary.skipped} skipped (duplicates)</span>}
+                        {bulkSummary.errors > 0 && <span className="text-danger">{bulkSummary.errors} failed</span>}
                       </div>
                     </div>
                   )}
@@ -2881,27 +2829,27 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
           {editingLead && (
             <form onSubmit={handleEditLeadSubmit} className="space-y-4 mt-6">
               <div className="space-y-2">
-                <Label htmlFor="edit-company">Company Name</Label>
+                <Label htmlFor="edit-company">Company or show name</Label>
                 <Input id="edit-company" name="company" defaultValue={editingLead.name} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-contact">Contact Number</Label>
+                <Label htmlFor="edit-contact">Phone</Label>
                 <Input id="edit-contact" name="contact" defaultValue={editingLead.phoneNumber} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-whatsapp">Client Name</Label>
+                <Label htmlFor="edit-whatsapp">Contact person</Label>
                 <Input id="edit-whatsapp" name="whatsapp" defaultValue={editingLead.whatsapp} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-clientEmail">Client Email</Label>
+                <Label htmlFor="edit-clientEmail">Email</Label>
                 <Input id="edit-clientEmail" name="clientEmail" type="email" defaultValue={editingLead.clientEmail} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-cost">Cost in ₹</Label>
+                <Label htmlFor="edit-cost">Price in ₹</Label>
                 <Input id="edit-cost" name="cost" type="number" min="0" step="0.01" defaultValue={editingLead.cost} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-assignTo">Assign To</Label>
+                <Label htmlFor="edit-assignTo">Sales rep</Label>
                 <Select name="assignTo" defaultValue={editingLead.assignedTo || DEFAULT_ASSIGNED_TO}>
                   <SelectTrigger id="edit-assignTo">
                     <SelectValue />
@@ -2916,7 +2864,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-reachoutDone">Reachout Done</Label>
+                <Label htmlFor="edit-reachoutDone">Contacted already?</Label>
                 <Select name="reachoutDone" defaultValue={(editingLead.reachoutDone?.toLowerCase() || 'no') as 'yes' | 'no'}>
                   <SelectTrigger id="edit-reachoutDone">
                     <SelectValue />
@@ -2982,7 +2930,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                   <Button
                     size="sm"
                     variant="outline"
-                    className="border-red-500/40 text-red-500 hover:bg-red-500/10 text-xs"
+                    className="border-danger/40 text-danger hover:bg-danger/10 text-xs"
                     disabled={cancellingShootId === shoot.shootId}
                     onClick={async () => {
                       if (!confirm(`Cancel ${shoot.bookingStatus === 'tentative' ? 'tentative hold' : 'shoot'} on ${shoot.shootDate}? This cannot be undone.`)) return;

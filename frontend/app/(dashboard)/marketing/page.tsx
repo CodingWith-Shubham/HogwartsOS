@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shared/PageHeader';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
@@ -46,7 +46,7 @@ export default function MarketingPage() {
         body: JSON.stringify({ status })
       });
       if (res.ok) {
-        toast.success(`Task marked as ${status}`);
+        toast.success(status === 'Completed' ? 'Task completed' : 'Task started');
         fetchTasks();
       } else {
         const error = await res.json();
@@ -61,57 +61,63 @@ export default function MarketingPage() {
   const inProgressTasks = tasks.filter(t => t.status === 'In Progress');
   const completedTasks = tasks.filter(t => t.status === 'Completed');
 
-  const TaskCard = ({ task, actionLabel, nextStatus }: { task: any, actionLabel?: string, nextStatus?: string }) => (
-    <Card className="mb-4">
-      <CardHeader>
-        <CardTitle className="text-lg">{task.clientName}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2 text-sm text-muted-foreground">
-          <p><strong>Lead ID:</strong> {task.leadId}</p>
-          <p><strong>Months:</strong> {task.months || 'N/A'}</p>
-          <p><strong>Posts:</strong> {task.posts || 'N/A'}</p>
-          <p><strong>Social Media Handles:</strong> {task.socialMediaHandles || 'N/A'}</p>
-          {task.marketingNotes && <p><strong>Notes:</strong> {task.marketingNotes}</p>}
-          <p><strong>Assigned To:</strong> {task.assignedToName}</p>
-        </div>
-        {actionLabel && nextStatus && (
-          <div className="mt-4">
-            <Button onClick={() => updateStatus(task.taskId, nextStatus)}>{actionLabel}</Button>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
+  const lists = {
+    assigned: { items: assignedTasks, empty: 'No tasks waiting to start.', action: 'Start', next: 'In Progress' },
+    in_progress: { items: inProgressTasks, empty: 'Nothing in progress.', action: 'Mark complete', next: 'Completed' },
+    completed: { items: completedTasks, empty: 'Nothing completed yet.', action: '', next: '' },
+  };
 
   return (
     <div>
-      <PageHeader title="Marketing Dashboard" description="Manage your marketing tasks" />
-      
+      <PageHeader title="Marketing" description="Social media work sold to clients" />
+
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="mb-6">
-          <TabsTrigger value="assigned">Assigned ({assignedTasks.length})</TabsTrigger>
-          <TabsTrigger value="in_progress">In Progress ({inProgressTasks.length})</TabsTrigger>
-          <TabsTrigger value="completed">Completed ({completedTasks.length})</TabsTrigger>
+        <TabsList className="flex w-full">
+          {[
+            { value: 'assigned', label: 'To start', count: assignedTasks.length },
+            { value: 'in_progress', label: 'In progress', count: inProgressTasks.length },
+            { value: 'completed', label: 'Completed', count: completedTasks.length },
+          ].map((t) => (
+            <TabsTrigger key={t.value} value={t.value}>
+              {t.label}
+              {t.count > 0 && <span className="ml-1.5 tabular-nums text-muted-foreground">{t.count}</span>}
+            </TabsTrigger>
+          ))}
         </TabsList>
 
-        <TabsContent value="assigned">
-          {assignedTasks.length === 0 ? <p className="text-muted-foreground">No assigned tasks.</p> : assignedTasks.map(t => (
-            <TaskCard key={t.taskId} task={t} actionLabel="Mark In Progress" nextStatus="In Progress" />
-          ))}
-        </TabsContent>
-
-        <TabsContent value="in_progress">
-          {inProgressTasks.length === 0 ? <p className="text-muted-foreground">No tasks in progress.</p> : inProgressTasks.map(t => (
-            <TaskCard key={t.taskId} task={t} actionLabel="Mark Complete" nextStatus="Completed" />
-          ))}
-        </TabsContent>
-
-        <TabsContent value="completed">
-          {completedTasks.length === 0 ? <p className="text-muted-foreground">No completed tasks.</p> : completedTasks.map(t => (
-            <TaskCard key={t.taskId} task={t} />
-          ))}
-        </TabsContent>
+        {Object.entries(lists).map(([value, list]) => (
+          <TabsContent key={value} value={value} className="mt-5">
+            <Card className="divide-y">
+              {list.items.length === 0 ? (
+                <p className="px-5 py-10 text-center text-muted-foreground">{list.empty}</p>
+              ) : (
+                list.items.map((task) => (
+                  <div key={task.taskId} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="font-medium">{task.clientName}</p>
+                      <p className="mt-0.5 text-[13px] text-muted-foreground">
+                        {[
+                          task.months && `${task.months} ${Number(task.months) === 1 ? 'month' : 'months'}`,
+                          task.posts && `${task.posts} posts`,
+                          task.socialMediaHandles,
+                          task.assignedToName,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </p>
+                      {task.marketingNotes && <p className="mt-2 max-w-prose">{task.marketingNotes}</p>}
+                    </div>
+                    {list.action && (
+                      <Button size="sm" variant="outline" className="shrink-0" onClick={() => updateStatus(task.taskId, list.next)}>
+                        {list.action}
+                      </Button>
+                    )}
+                  </div>
+                ))
+              )}
+            </Card>
+          </TabsContent>
+        ))}
       </Tabs>
     </div>
   );

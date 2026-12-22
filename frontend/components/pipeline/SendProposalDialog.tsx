@@ -469,7 +469,7 @@ export function SendProposalDialog({
 
                 return (
                   <div key={service} className="space-y-4 p-4 border rounded-md relative bg-card">
-                    <h3 className="font-bold text-md text-primary absolute top-0 -mt-3 left-4 bg-background px-2">
+                    <h3 className="font-semibold text-md text-primary absolute top-0 -mt-3 left-4 bg-background px-2">
                       {service} Details
                     </h3>
                     

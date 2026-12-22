@@ -3,11 +3,21 @@
 import { useEffect, useState, useCallback } from 'react';
 import Image from 'next/image';
 import { PageHeader } from '@/components/shared/PageHeader';
-import { StatCard } from '@/components/shared/StatCard';
 import { DataTable, type Column } from '@/components/shared/DataTable';
-import { Card } from '@/components/ui/card';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Users, Building2, Wallet, TrendingUp, Loader2, Plus, Edit, ArrowUpCircle, UserCheck, Shuffle, Download, ShoppingCart, Trash2, ExternalLink } from 'lucide-react';
+import { Loader2, MoreHorizontal, Plus, Download } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { FilterChips } from '@/components/shared/FilterChips';
+import { PaymentHistory } from '@/components/shared/PaymentHistory';
+import { StageTrack } from '@/components/shared/Stages';
+import { isClientRecord } from '@/lib/clients';
+import { leadStage, repeatSaleStage, SALE_TYPES, type SaleType } from '@/lib/stages';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,14 +28,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Badge } from '@/components/ui/badge';
 import { LeadStatusBadge } from '@/components/shared/Badges';
 import { formatINR } from '@/lib/formatter';
 import { ClientsShimmer } from '@/components/shared/ShimmerLoader';
@@ -33,27 +35,9 @@ import { useAuth } from '@/lib/auth-context';
 import { authFetch } from '@/lib/auth-fetch';
 import { toast } from 'sonner';
 import { ClientProfileModal } from '@/components/client-profile/ClientProfileModal';
-import {
-  UpsellCrossSellModal,
-  type UpsellCrossSellType,
-} from '@/components/clients/UpsellCrossSellModal';
-import {
-  UpsellCrossSellPipeline,
-  UpsellStatusBadge,
-  UpsellTypeBadge,
-  type UpsellCrossSellEntry,
-} from '@/components/clients/UpsellCrossSellPipeline';
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@/components/ui/tabs';
-import {
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { UpsellCrossSellModal } from '@/components/clients/UpsellCrossSellModal';
+import { UpsellStatusBadge, type UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellPipeline';
+import Link from 'next/link';
 import {
   Sheet,
   SheetContent,
@@ -96,36 +80,10 @@ const CLIENT_STATUSES = [
   'On Hold',
 ];
 
-// Statuses a lead can ONLY reach after its first installment payment has been
-// verified by the sales rep. A lead with any of these statuses is a client.
-const POST_PAYMENT_VERIFIED_STATUSES = [
-  'Payment Verified',
-  'Payment Completed',
-  'Payment Confirmed',
-  'Shoot Scheduled',
-  'Footage Received',
-  'Editing',
-  'Draft Sent',
-  'Revision Requested',
-  'Delivered',
-  'Closed',
-];
-
-/**
- * The Clients tab lists CLIENTS ONLY:
- *  - records added directly from here / imported legacy DB (isExistingClient)
- *  - sales leads whose first installment payment was verified by the sales rep
- * New leads (no verified payment yet) stay exclusively in the Sales dashboard.
- */
-const isClientRecord = (lead: any): boolean => {
-  if (lead?.isExistingClient) return true;
-  if (lead?.hasVerifiedPayment) return true;
-  return POST_PAYMENT_VERIFIED_STATUSES.includes((lead?.status || '').trim());
-};
-
 export default function ClientsPage() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [leads, setLeads] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [shoots, setShoots] = useState<any[]>([]);
@@ -154,11 +112,10 @@ export default function ClientsPage() {
 
   // Upsell & Cross-Sell pipeline state (isolated from the Lead model)
   const [ucxModalOpen, setUcxModalOpen] = useState(false);
-  const [ucxType, setUcxType] = useState<UpsellCrossSellType>('upsell');
   const [selectedUcxClient, setSelectedUcxClient] = useState<any | null>(null);
   const [ucxEntries, setUcxEntries] = useState<UpsellCrossSellEntry[]>([]);
-  const [ucxClients, setUcxClients] = useState<any[]>([]);
-  const [ucxPayments, setUcxPayments] = useState<Record<string, any[]>>({});
+  const [salesLoaded, setSalesLoaded] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'active' | 'finished'>('all');
 
   // Payment history dialog state
   const [paymentHistoryClient, setPaymentHistoryClient] = useState<any | null>(null);
@@ -167,29 +124,13 @@ export default function ClientsPage() {
 
   const fetchUpsells = useCallback(async () => {
     try {
-      const [listRes, summaryRes, paymentsRes] = await Promise.all([
-        authFetch('/api/upsell-crosssell', { cache: 'no-store' }),
-        authFetch('/api/upsell-crosssell/clients-summary', { cache: 'no-store' }),
-        // Every payment tagged to an upsell/cross-sell entry (screenshot + verify trail)
-        authFetch('/api/payments?upsell=1', { cache: 'no-store' }),
-      ]);
+      const listRes = await authFetch('/api/upsell-crosssell', { cache: 'no-store' });
       const listPayload = await listRes.json().catch(() => ({}));
-      const summaryPayload = await summaryRes.json().catch(() => ({}));
-      const paymentsPayload = await paymentsRes.json().catch(() => ({}));
       if (listRes.ok) setUcxEntries(listPayload.data?.entries ?? []);
-      if (summaryRes.ok) setUcxClients(summaryPayload.data?.clients ?? []);
-      if (paymentsRes.ok) {
-        const grouped: Record<string, any[]> = {};
-        (paymentsPayload.payments ?? []).forEach((payment: any) => {
-          const key = String(payment.upsellCrossSellId ?? '').trim();
-          if (!key) return;
-          if (!grouped[key]) grouped[key] = [];
-          grouped[key].push(payment);
-        });
-        setUcxPayments(grouped);
-      }
     } catch (error) {
       console.error('Error fetching upsell/cross-sell data:', error);
+    } finally {
+      setSalesLoaded(true);
     }
   }, []);
 
@@ -232,7 +173,7 @@ export default function ClientsPage() {
       if (clientsRes.ok) setLeads(clientsJson.leads ?? []);
       if (realtimeRes.ok) setInvoices(realtimeJson.invoices ?? []);
       if (shootsRes.ok) setShoots(shootsJson.shoots ?? []);
-      if (editingRes.ok) setEditing(editingJson.editing ?? []);
+      if (editingRes.ok) setEditing(editingJson.tasks ?? []);
       if (usersRes.ok) {
         const list = usersJson.users ?? [];
         setUsersList(list);
@@ -243,6 +184,7 @@ export default function ClientsPage() {
       setLoading(false);
     } catch (error) {
       console.error('Error fetching clients page data:', error);
+      setLoadFailed(true);
     }
   }, [assignedTo]);
 
@@ -306,30 +248,39 @@ export default function ClientsPage() {
     setSheetOpen(true);
   };
 
-  // Isolated upsell / cross-sell modals — never touch the Lead record
-  const handleNewUpsell = (c: any) => {
-    const lead = leads.find((l) => l.leadId === c.id);
-    if (!lead) return;
-    setSelectedUcxClient(lead);
-    setUcxType('upsell');
-    setUcxModalOpen(true);
-  };
-
-  const handleNewCrossSell = (c: any) => {
-    const lead = leads.find((l) => l.leadId === c.id);
-    if (!lead) return;
-    setSelectedUcxClient(lead);
-    setUcxType('crosssell');
-    setUcxModalOpen(true);
-  };
-
   const handleNewSale = (c: any) => {
     const lead = leads.find((l) => l.leadId === c.id);
     if (!lead) return;
     setSelectedUcxClient(lead);
-    setUcxType('newsale');
     setUcxModalOpen(true);
   };
+
+  const openProfile = (c: any) => {
+    setSelectedProfileClient({
+      name: c.name,
+      email: c.email || undefined,
+      phone: c.contact || undefined,
+    });
+    setProfileModalOpen(true);
+  };
+
+  const openClient = useCallback(
+    (lead: any) => {
+      setPaymentHistoryClient(lead);
+      void fetchClientPayments(lead.leadId);
+    },
+    [fetchClientPayments]
+  );
+
+  // Search links here with ?open=<leadId>. Handle it once, then drop it from the address.
+  useEffect(() => {
+    if (loading) return;
+    const id = new URLSearchParams(window.location.search).get('open');
+    const lead = id && leads.find((l) => l.leadId === id);
+    if (!lead) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    openClient(lead);
+  });
 
   const handleDeleteClient = (c: any) => {
     const lead = leads.find((l) => l.leadId === c.id);
@@ -351,12 +302,12 @@ export default function ClientsPage() {
       if (!response.ok) {
         throw new Error(data.error ?? 'Failed to delete client');
       }
-      toast.success('Client Deleted', {
+      toast.success('Client deleted', {
         description: `${clientToDelete.name} has been removed.`,
       });
       setDeleteDialogOpen(false);
       setClientToDelete(null);
-      setLoading(true);
+      setPaymentHistoryClient(null);
       await triggerFetch();
     } catch (err) {
       toast.error('Error deleting client', {
@@ -402,7 +353,7 @@ export default function ClientsPage() {
       const data = await response.json();
       if (!response.ok) {
         if (response.status === 409) {
-          toast.warning('Duplicate Lead Detected', {
+          toast.warning('This contact already exists', {
             description: data.error ?? 'A lead with this phone number or email already exists.',
           });
           return;
@@ -410,12 +361,11 @@ export default function ClientsPage() {
         throw new Error(data.error ?? 'Failed to save client');
       }
 
-      toast.success(editingClient ? 'Client Updated' : 'Client Created', {
-        description: editingClient ? 'Client details updated in Google Sheets' : 'New client added to Google Sheets',
+      toast.success(editingClient ? 'Client updated' : 'Client added', {
+        description: clientName,
       });
 
       setSheetOpen(false);
-      setLoading(true);
       await triggerFetch();
     } catch (err) {
       toast.error('Error saving client', {
@@ -427,418 +377,289 @@ export default function ClientsPage() {
   };
 
   if (loading) {
-    return <ClientsShimmer />;
+    if (!loadFailed) return <ClientsShimmer />;
+    return (
+      <div className="py-20 text-center">
+        <h1 className="text-lg font-semibold">Clients couldn&apos;t load</h1>
+        <p className="mb-4 mt-1 text-muted-foreground">The server didn&apos;t respond. Check your connection, then try again.</p>
+        <Button
+          onClick={() => {
+            setLoadFailed(false);
+            void triggerFetch();
+          }}
+        >
+          Try again
+        </Button>
+      </div>
+    );
   }
 
-  // Clients tab shows CLIENTS ONLY — direct/existing clients plus sales leads
-  // whose first installment payment has been verified by the sales rep.
-  // Pipeline leads without a verified payment stay in the Sales dashboard only.
-  const clientLeads = leads.filter(isClientRecord);
-  const pipelineLeadsCount = leads.length - clientLeads.length;
+  const isEditable = ['manager', 'admin', 'super_admin', 'sales'].includes(user?.role ?? '');
 
-  // 1. Stats calculation
-  const totalClients = clientLeads.length;
-  const activeClients = clientLeads.filter((l) => !['closed', 'delivered'].includes((l.status || '').toLowerCase())).length;
-  const totalRevenue = invoices.filter((i) => i.status === 'paid').reduce((sum, inv) => sum + inv.amount, 0);
-  const leadsCount = pipelineLeadsCount;
-  const upsellCount = ucxClients.reduce((sum, c) => sum + (c.upsellCount || 0), 0);
-  const crosssellCount = ucxClients.reduce((sum, c) => sum + (c.crosssellCount || 0), 0);
-  const newsaleCount = ucxClients.reduce((sum, c) => sum + (c.newsaleCount || 0), 0);
-
-  // 2. Clients list mapping
-  const clientsData = clientLeads.map((lead) => {
-    const clientInvoices = invoices.filter((i) => i.projectId === lead.leadId && i.status === 'paid');
-    const clientRevenue = clientInvoices.reduce((sum, inv) => sum + inv.amount, 0);
-
-    const clientShoots = shoots.filter((s) => s.leadId === lead.leadId).length;
-    const clientEdits = editing.filter((e) => e.leadId === lead.leadId).length;
-    const totalProjects = Math.max(clientShoots, clientEdits);
-
+  const clientsData = leads.filter(isClientRecord).map((lead) => {
+    const shootCount = shoots.filter((x) => x.leadId === lead.leadId).length;
+    const editCount = editing.filter((x) => x.leadId === lead.leadId).length;
     return {
       id: lead.leadId,
-      name: lead.name || 'Unknown Client',
-      contact: lead.phoneNumber || '—',
-      email: lead.clientEmail || '—',
-      service: lead.servicePitched || '—',
-      totalProjects,
-      totalRevenue: clientRevenue,
-      status:
-        lead.isExistingClient && (!lead.status || lead.status === 'New Lead')
-          ? 'Existing Client'
-          : lead.status || 'New Lead',
-      whatsapp: lead.whatsapp || '',
+      name: lead.name || 'Unnamed client',
+      person: lead.whatsapp || '',
+      contact: lead.phoneNumber || '',
+      email: lead.clientEmail || '',
+      service: lead.servicePitched || '',
       profileImage: lead.profileImage || '',
-      ucxBadges: ucxClients
-        .filter((summary) => summary.clientLeadId === lead.leadId)
-        .flatMap((summary) => {
-          const badges: { status: string; type: 'upsell' | 'crosssell' | 'newsale' }[] = [];
-          if (summary.upsellCount > 0) badges.push({ status: summary.latestStatus, type: 'upsell' });
-          if (summary.crosssellCount > 0) badges.push({ status: summary.latestStatus, type: 'crosssell' });
-          if (summary.newsaleCount > 0) badges.push({ status: summary.latestStatus, type: 'newsale' });
-          return badges;
-        }),
+      projects: Math.max(shootCount, editCount),
+      revenue: invoices
+        .filter((i) => i.projectId === lead.leadId && i.status === 'paid')
+        .reduce((sum, inv) => sum + inv.amount, 0),
+      sales: ucxEntries.filter((e) => e.clientLeadId === lead.leadId && e.status !== 'delivered'),
+      // Clients added by hand have no first project to track.
+      stage: lead.isExistingClient && ['', 'New Lead', 'Existing Client'].includes(lead.status || '') ? null : leadStage(lead),
     };
   });
+  type ClientRow = (typeof clientsData)[number];
+  const isActive = (c: ClientRow) => (c.stage !== null && c.stage !== 'delivered') || c.sales.length > 0;
+  const activeCount = clientsData.filter(isActive).length;
+  const visibleClients = clientsData.filter((c) => filter === 'all' || isActive(c) === (filter === 'active'));
 
-  const isEditable = user?.role === 'manager' || user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'sales';
-
-  const ServiceBadge = ({ status, type }: { status: string; type: 'upsell' | 'crosssell' | 'newsale' }) => (
-    <div className="flex items-center gap-1.5 flex-wrap">
-      {type === 'crosssell' ? (
-        <Shuffle className="h-3 w-3 text-sky-500" />
-      ) : type === 'newsale' ? (
-        <ShoppingCart className="h-3 w-3 text-green-500" />
-      ) : (
-        <TrendingUp className="h-3 w-3 text-amber-500" />
-      )}
-      <UpsellStatusBadge status={status} />
-    </div>
+  const clientMenu = (c: ClientRow) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`More for ${c.name}`}>
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onSelect={() => openProfile(c)}>Creative profile</DropdownMenuItem>
+        {isEditable && (
+          <>
+            <DropdownMenuItem onSelect={() => handleEditClient(c)}>Edit details</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => handleDeleteClient(c)}>
+              Delete client
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 
-  const columns: Column<any>[] = [
+  const columns: Column<ClientRow>[] = [
     {
       key: 'name',
-      header: 'Client / Company',
+      header: 'Client',
       sortable: true,
-      sortValue: (c) => c.name,
+      sortValue: (c) => c.name.toLowerCase(),
       mobilePrimary: true,
       cell: (c) => (
         <div className="flex items-center gap-3">
           <Avatar className="h-8 w-8">
             {c.profileImage ? (
-              <Image src={c.profileImage} alt={c.name} fill sizes="32px" className="h-full w-full object-cover" />
+              <Image src={c.profileImage} alt="" fill sizes="32px" className="h-full w-full object-cover" />
             ) : (
-              <AvatarFallback className="bg-secondary border border-border text-xs">
-                {c.name.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()}
+              <AvatarFallback className="bg-secondary text-xs">
+                {c.name.split(' ').filter((w: string) => /^\w/.test(w)).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()}
               </AvatarFallback>
             )}
           </Avatar>
-          <div>
+          <div className="min-w-0">
             <p className="font-medium">{c.name}</p>
-            <p className="text-xs text-muted-foreground">{c.email}</p>
-            {(c.ucxBadges as { status: string; type: 'upsell' | 'crosssell' | 'newsale' }[]).length > 0 && (
-              <div className="mt-1 space-y-1">
-                {c.ucxBadges.map((badge: { status: string; type: 'upsell' | 'crosssell' | 'newsale' }, idx: number) => (
-                  <ServiceBadge key={idx} status={badge.status} type={badge.type} />
-                ))}
-              </div>
-            )}
+            <p className="text-[13px] text-muted-foreground">{c.person || c.email}</p>
           </div>
         </div>
       ),
     },
     {
       key: 'contact',
-      header: 'Contact',
-      cell: (c) => (
-        <div>
-          <p className="text-sm">{c.contact}</p>
-          {c.whatsapp && <p className="text-xs text-muted-foreground">WA: {c.whatsapp}</p>}
-        </div>
-      ),
+      header: 'Phone',
+      cell: (c) => <span className="tabular-nums">{c.contact || 'Not set'}</span>,
       hideOnMobile: true,
     },
     {
-      key: 'projects',
-      header: 'Projects',
+      key: 'stage',
+      header: 'First project',
+      cell: (c) =>
+        c.stage ? <StageTrack stage={c.stage} /> : <span className="text-muted-foreground">Added directly</span>,
+    },
+    {
+      key: 'sales',
+      header: 'Open repeat sales',
       sortable: true,
-      sortValue: (c) => c.totalProjects,
-      cell: (c) => <span className="tabular-nums">{c.totalProjects}</span>,
-      hideOnMobile: true,
+      sortValue: (c) => c.sales.length,
+      cell: (c) =>
+        c.sales.length ? (
+          <span>{c.sales.map((e) => SALE_TYPES[e.type as SaleType].label).join(', ')}</span>
+        ) : (
+          <span className="text-muted-foreground">{salesLoaded ? 'None' : 'Loading'}</span>
+        ),
     },
     {
       key: 'revenue',
-      header: 'Revenue',
+      header: 'Paid to date',
       sortable: true,
-      sortValue: (c) => c.totalRevenue,
-      cell: (c) => <span className="tabular-nums font-medium">{formatINR(c.totalRevenue)}</span>,
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      cell: (c) => <LeadStatusBadge status={c.status} />,
-      mobileHighlight: true,
+      sortValue: (c) => c.revenue,
+      className: 'md:text-right',
+      cell: (c) => <span className="font-medium tabular-nums">{formatINR(c.revenue)}</span>,
     },
     {
       key: 'actions',
-      header: 'Actions',
+      header: '',
       mobileFooter: true,
-      cell: (c: any) => (
-        <div className="flex gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            title="Client Profile — create / edit"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSelectedProfileClient({
-                name: c.name,
-                email: c.email !== '—' ? c.email : undefined,
-                phone: c.contact !== '—' ? c.contact : undefined,
-              });
-              setProfileModalOpen(true);
-            }}
-          >
-            <UserCheck className="h-4 w-4 text-purple-500 hover:text-purple-600" />
-          </Button>
+      cell: (c) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           {isEditable && (
-            <>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Initiate Upsell (new pipeline)"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleNewUpsell(c);
-                }}
-              >
-                <TrendingUp className="h-4 w-4 text-amber-500 hover:text-amber-600" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Initiate Cross-Sell (different service category)"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleNewCrossSell(c);
-                }}
-              >
-                <Shuffle className="h-4 w-4 text-sky-500 hover:text-sky-600" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Initiate New Sale"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleNewSale(c);
-                }}
-              >
-                <ShoppingCart className="h-4 w-4 text-green-500 hover:text-green-600" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Edit Client"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleEditClient(c);
-                }}
-              >
-                <Edit className="h-4 w-4 text-muted-foreground hover:text-foreground" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Delete Client"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDeleteClient(c);
-                }}
-              >
-                <Trash2 className="h-4 w-4 text-destructive hover:text-red-600" />
-              </Button>
-            </>
+            <Button size="sm" variant="outline" onClick={() => handleNewSale(c)}>
+              New sale
+            </Button>
           )}
+          {clientMenu(c)}
         </div>
       ),
     },
   ];
 
+  const openRow = paymentHistoryClient && clientsData.find((c) => c.id === paymentHistoryClient.leadId);
+  const openSales = paymentHistoryClient
+    ? ucxEntries.filter((e) => e.clientLeadId === paymentHistoryClient.leadId)
+    : [];
+
   return (
     <div>
       <PageHeader
         title="Clients"
-        description="B2B client directory and relationship history"
+        description="Everyone who has paid for work, or was added as an existing client"
         actions={
-          <div className="flex items-center gap-2">
+          <>
             {user?.role === 'super_admin' && (
-              <Button size="sm" variant="outline" onClick={() => {
-                import('@/lib/export').then(({ exportToExcel }) => exportToExcel(leads, 'clients_data'));
-              }}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  import('@/lib/export').then(({ exportToExcel }) => exportToExcel(leads, 'clients_data'));
+                }}
+              >
                 <Download className="mr-1.5 h-4 w-4" />
                 Export
               </Button>
             )}
             {isEditable && (
-              <Button size="sm" onClick={handleAddClient}>
+              <Button onClick={handleAddClient}>
                 <Plus className="mr-1.5 h-4 w-4" />
-                Add Client
+                Add client
               </Button>
             )}
-          </div>
+          </>
         }
       />
 
-      <Tabs defaultValue={"clients" as string} className="w-full">
-        <div className="tabs-scroll-container mb-6">
-          <TabsList className="flex w-max min-w-full h-auto gap-2 p-1 bg-transparent border">
-            <TabsTrigger value="clients" className="data-[state=active]:bg-muted shrink-0">
-              <Users className="mr-1.5 h-4 w-4 shrink-0" /> All Clients
-            </TabsTrigger>
-            <TabsTrigger value="upsells" className="data-[state=active]:bg-muted shrink-0">
-              <TrendingUp className="mr-1.5 h-4 w-4 text-amber-500 shrink-0" /> Upsells ({upsellCount})
-            </TabsTrigger>
-            <TabsTrigger value="crosssells" className="data-[state=active]:bg-muted shrink-0">
-              <Shuffle className="mr-1.5 h-4 w-4 text-sky-500 shrink-0" /> Cross-Sells ({crosssellCount})
-            </TabsTrigger>
-            <TabsTrigger value="newsales" className="data-[state=active]:bg-muted shrink-0">
-              <ShoppingCart className="mr-1.5 h-4 w-4 text-green-500 shrink-0" /> New Sales ({newsaleCount})
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        <TabsContent value="clients" className="mt-0">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 mb-6">
-            <StatCard title="Total Clients" value={totalClients} icon={Users} />
-            <StatCard title="Active" value={activeClients} icon={Building2} />
-            <StatCard title="Total Revenue" value={formatINR(totalRevenue)} icon={Wallet} />
-            <StatCard title="Leads" value={leadsCount} icon={TrendingUp} />
-            <StatCard title="Upsells" value={upsellCount} icon={ArrowUpCircle} />
-            <StatCard title="Cross-Sells" value={crosssellCount} icon={Shuffle} />
-            <StatCard title="New Sales" value={newsaleCount} icon={ShoppingCart} />
-          </div>
-
-          <DataTable
-            data={clientsData}
-            columns={columns}
-            searchKeys={['name', 'email', 'contact']}
-            searchPlaceholder="Search clients..."
-            onRowClick={(c) => {
-              const lead = leads.find((l) => l.leadId === c.id);
-              setPaymentHistoryClient(lead ?? c);
-              fetchClientPayments(c.id);
-            }}
+      <DataTable
+        data={visibleClients}
+        columns={columns}
+        searchKeys={['name', 'person', 'email', 'contact']}
+        searchPlaceholder="Search name, email or phone"
+        emptyMessage={clientsData.length === 0 ? 'No clients yet. A lead becomes a client after its first payment.' : 'No clients match.'}
+        toolbar={
+          <FilterChips
+            label="Filter clients"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: 'All', count: clientsData.length },
+              { value: 'active', label: 'Work in progress', count: activeCount },
+              { value: 'finished', label: 'Nothing open', count: clientsData.length - activeCount },
+            ]}
           />
-        </TabsContent>
+        }
+        onRowClick={(c) => openClient(leads.find((l) => l.leadId === c.id))}
+      />
 
-        <TabsContent value="upsells" className="mt-0">
-          <UpsellCrossSellPipeline
-            entries={ucxEntries.filter((e) => e.type === 'upsell')}
-            showClientName
-            canAdvance={isEditable}
-            canDelete={true}
-            paymentsByEntryId={ucxPayments}
-            onRefresh={fetchUpsells}
-          />
-        </TabsContent>
-
-        <TabsContent value="crosssells" className="mt-0 space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Cross-Sell Clients</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {ucxClients.filter((c) => c.crosssellCount > 0).length === 0 ? (
-                <p className="text-sm text-muted-foreground">No cross-sell clients yet.</p>
-              ) : (
-                ucxClients
-                  .filter((c) => c.crosssellCount > 0)
-                  .map((client) => {
-                    const statuses = ucxEntries
-                      .filter((e) => e.clientLeadId === client.clientLeadId && e.type === 'crosssell')
-                      .map((e) => e.status);
-                    const latestStatus = client.latestStatus || statuses[0] || 'initiated';
-                    return (
-                      <div
-                        key={client.clientLeadId}
-                        className="flex flex-col gap-1 rounded-md border border-border p-3 md:flex-row md:items-center md:justify-between"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-sm">{client.clientName}</p>
-                            <UpsellStatusBadge status={latestStatus} />
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {(client.clientEmail || '') || '—'} · {client.crosssellCount} active cross-sell
-                            {client.crosssellCount > 1 ? 's' : ''}
-                          </p>
-                        </div>
-                        {user?.role !== 'manager' && (
-                          <p className="text-xs text-muted-foreground md:max-w-[40%] md:text-right">
-                            Latest: {latestStatus.replace(/_/g, ' ')}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })
+      <Sheet
+        open={Boolean(paymentHistoryClient)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPaymentHistoryClient(null);
+            setClientPayments([]);
+          }
+        }}
+      >
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          {paymentHistoryClient && openRow && (
+            <>
+              <SheetHeader>
+                <SheetTitle>{openRow.name}</SheetTitle>
+                <SheetDescription>{[openRow.person, openRow.service].filter(Boolean).join(', ') || 'Client'}</SheetDescription>
+              </SheetHeader>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {isEditable && (
+                  <Button size="sm" onClick={() => handleNewSale(openRow)}>
+                    New sale
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={() => openProfile(openRow)}>
+                  Creative profile
+                </Button>
+                {isEditable && clientMenu(openRow)}
+              </div>
+              {openRow.stage && (
+                <>
+                  <h3 className="mb-3 mt-8 text-[15px] font-semibold">First project</h3>
+                  <StageTrack stage={openRow.stage} labels />
+                </>
               )}
-            </CardContent>
-          </Card>
-
-          <UpsellCrossSellPipeline
-            entries={ucxEntries.filter((e) => e.type === 'crosssell')}
-            showClientName
-            canAdvance={isEditable}
-            canDelete={true}
-            paymentsByEntryId={ucxPayments}
-            onRefresh={fetchUpsells}
-          />
-        </TabsContent>
-
-        <TabsContent value="newsales" className="mt-0 space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">New Sale Clients</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {ucxClients.filter((c) => c.newsaleCount > 0).length === 0 ? (
-                <p className="text-sm text-muted-foreground">No new sale clients yet.</p>
+              <h3 className="mb-3 mt-8 text-[15px] font-semibold">Contact</h3>
+              <dl className="grid grid-cols-[7rem_1fr] gap-y-2">
+                <dt className="text-muted-foreground">Phone</dt>
+                <dd>{openRow.contact || 'Not set'}</dd>
+                <dt className="text-muted-foreground">Email</dt>
+                <dd className="break-all">{openRow.email || 'Not set'}</dd>
+                <dt className="text-muted-foreground">Sales rep</dt>
+                <dd>{paymentHistoryClient.assignedTo || 'Not set'}</dd>
+              </dl>
+              <h3 className="mb-3 mt-8 text-[15px] font-semibold">Repeat sales</h3>
+              {openSales.length === 0 ? (
+                <p className="text-muted-foreground">Nothing sold to this client since their first project.</p>
               ) : (
-                ucxClients
-                  .filter((c) => c.newsaleCount > 0)
-                  .map((client) => {
-                    const statuses = ucxEntries
-                      .filter((e) => e.clientLeadId === client.clientLeadId && e.type === 'newsale')
-                      .map((e) => e.status);
-                    const latestStatus = client.latestStatus || statuses[0] || 'initiated';
-                    return (
-                      <div
-                        key={client.clientLeadId}
-                        className="flex flex-col gap-1 rounded-md border border-border p-3 md:flex-row md:items-center md:justify-between"
+                <ul className="divide-y border-y">
+                  {openSales.map((e) => (
+                    <li key={e._id}>
+                      <Link
+                        href={`/repeat-sales?stage=${repeatSaleStage(e)}`}
+                        className="flex items-center justify-between gap-3 py-3 transition-colors hover:bg-accent/60"
                       >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-sm">{client.clientName}</p>
-                            <UpsellStatusBadge status={latestStatus} />
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {(client.clientEmail || '') || '—'} · {client.newsaleCount} active new sale
-                            {client.newsaleCount > 1 ? 's' : ''}
-                          </p>
-                        </div>
-                        {user?.role !== 'manager' && (
-                          <p className="text-xs text-muted-foreground md:max-w-[40%] md:text-right">
-                            Latest: {latestStatus.replace(/_/g, ' ')}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })
+                        <span className="min-w-0">
+                          <span className="block font-medium">{e.services.join(', ')}</span>
+                          <span className="block text-[13px] text-muted-foreground">
+                            {SALE_TYPES[e.type].label}, {formatINR(e.cost)}
+                          </span>
+                        </span>
+                        <UpsellStatusBadge status={e.status} />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               )}
-            </CardContent>
-          </Card>
-
-          <UpsellCrossSellPipeline
-            entries={ucxEntries.filter((e) => e.type === 'newsale')}
-            showClientName
-            canAdvance={isEditable}
-            canDelete={true}
-            paymentsByEntryId={ucxPayments}
-            onRefresh={fetchUpsells}
-          />
-        </TabsContent>
-      </Tabs>
+              <h3 className="mb-3 mt-8 text-[15px] font-semibold">Payments</h3>
+              {loadingClientPayments ? (
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              ) : (
+                <PaymentHistory
+                  payments={clientPayments}
+                  cost={Number(paymentHistoryClient.cost || 0)}
+                  saleTypeById={new Map(ucxEntries.map((e) => [String(e._id), e.type]))}
+                  ignoreRepeatSales
+                />
+              )}
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Client</AlertDialogTitle>
+            <AlertDialogTitle>Delete client?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete{' '}
-              <span className="font-semibold text-foreground">{clientToDelete?.name}</span>?
-              This action cannot be undone and will permanently remove this client and all associated data.
+              <span className="font-medium text-foreground">{clientToDelete?.name}</span> and everything linked to it will be
+              removed permanently.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -849,7 +670,7 @@ export default function ClientsPage() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              {deleting ? 'Deleting...' : 'Delete Client'}
+              {deleting ? 'Deleting' : 'Delete client'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -858,14 +679,14 @@ export default function ClientsPage() {
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="w-full sm:max-w-md overflow-y-auto">
           <SheetHeader>
-            <SheetTitle>{editingClient ? 'Edit Client' : 'New Client'}</SheetTitle>
+            <SheetTitle>{editingClient ? 'Edit client' : 'Add client'}</SheetTitle>
             <SheetDescription>
-              {editingClient ? 'Modify details for this customer in Google Sheets' : 'Create a new B2B client record in Google Sheets'}
+              {editingClient ? 'Changes apply everywhere this client appears.' : 'For clients who worked with you before this CRM. New enquiries go in Leads.'}
             </SheetDescription>
           </SheetHeader>
           <form onSubmit={handleSubmit} className="space-y-4 mt-6">
             <div className="space-y-2">
-              <Label htmlFor="clientName">Client / Company Name</Label>
+              <Label htmlFor="clientName">Company or show name</Label>
               <Input
                 id="clientName"
                 value={clientName}
@@ -874,7 +695,7 @@ export default function ClientsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactNumber">Contact Number</Label>
+              <Label htmlFor="contactNumber">Phone</Label>
               <Input
                 id="contactNumber"
                 placeholder="+91 ..."
@@ -884,7 +705,7 @@ export default function ClientsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="whatsapp">Client Name</Label>
+              <Label htmlFor="whatsapp">Contact person</Label>
               <Input
                 id="whatsapp"
                 value={whatsapp}
@@ -892,7 +713,7 @@ export default function ClientsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="service">Service Required</Label>
+              <Label htmlFor="service">Service</Label>
               <Select value={service} onValueChange={setService}>
                 <SelectTrigger id="service">
                   <SelectValue />
@@ -908,7 +729,7 @@ export default function ClientsPage() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="clientEmail">Client Email</Label>
+              <Label htmlFor="clientEmail">Email</Label>
               <Input
                 id="clientEmail"
                 type="email"
@@ -918,7 +739,7 @@ export default function ClientsPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="cost">Cost in ₹</Label>
+              <Label htmlFor="cost">Project price in ₹</Label>
               <Input
                 id="cost"
                 type="number"
@@ -931,15 +752,15 @@ export default function ClientsPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="assignTo">Assign To</Label>
+              <Label htmlFor="assignTo">Sales rep</Label>
               <Select value={assignedTo} onValueChange={setAssignedTo}>
                 <SelectTrigger id="assignTo">
-                  <SelectValue placeholder="Select sales/team member" />
+                  <SelectValue placeholder="Choose a person" />
                 </SelectTrigger>
                 <SelectContent>
                   {usersList.map((u) => (
                     <SelectItem key={u.id} value={u.name}>
-                      {u.name} ({u.role})
+                      {u.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -948,7 +769,7 @@ export default function ClientsPage() {
 
             {editingClient && (
               <div className="space-y-2">
-                <Label htmlFor="status">Lead Status</Label>
+                <Label htmlFor="status">Status</Label>
                 <Select value={status} onValueChange={setStatus}>
                   <SelectTrigger id="status">
                     <SelectValue />
@@ -968,10 +789,10 @@ export default function ClientsPage() {
               {submitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Saving...
+                  Saving
                 </>
               ) : (
-                'Save Changes'
+                editingClient ? 'Save changes' : 'Add client'
               )}
             </Button>
           </form>
@@ -981,7 +802,6 @@ export default function ClientsPage() {
       <UpsellCrossSellModal
         open={ucxModalOpen}
         onOpenChange={setUcxModalOpen}
-        type={ucxType}
         client={selectedUcxClient}
         salesMembers={usersList.map(u => u.name)}
         onSuccess={fetchUpsells}
@@ -994,137 +814,6 @@ export default function ClientsPage() {
         onSuccess={() => triggerFetch()}
       />
 
-      {/* Payment History Dialog — shown when a client row is clicked */}
-      <Dialog
-        open={Boolean(paymentHistoryClient)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPaymentHistoryClient(null);
-            setClientPayments([]);
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Payment History</DialogTitle>
-            <DialogDescription>
-              {paymentHistoryClient
-                ? `${paymentHistoryClient.name || paymentHistoryClient.clientName} • All payments`
-                : ''}
-            </DialogDescription>
-          </DialogHeader>
-          {paymentHistoryClient && (() => {
-            // Build upsell id → type map from already-fetched ucxEntries
-            const upsellTypeMap = new Map<string, 'upsell' | 'crosssell' | 'newsale'>();
-            ucxEntries.forEach((e) => {
-              if (e._id && e.type) upsellTypeMap.set(String(e._id), e.type);
-            });
-
-            const payments = clientPayments;
-
-            // Totals: only count verified payments
-            const VERIFIED = ['payment verified', 'verified', 'payment completed', 'screenshot verified'];
-            let totalCollected = 0;
-            let baseCollected = 0;
-            payments.forEach((p: any) => {
-              const status = (p.paymentStatus || p.payment_status || '').toLowerCase();
-              if (VERIFIED.includes(status)) {
-                const amount = Number(p.amount || 0);
-                totalCollected += amount;
-                const label = (p.installmentLabel || p.installment_label || '').toLowerCase();
-                const upsellId = String(p.upsellCrossSellId ?? '').trim();
-                const isAddon = label === 'addon payment' || label === 'addon' || label === 'revision addon';
-                if (!isAddon && !upsellId) {
-                  baseCollected += amount;
-                }
-              }
-            });
-            const totalCost = Number(paymentHistoryClient.cost || 0);
-            const remaining = totalCost > 0 ? Math.max(0, totalCost - baseCollected) : 0;
-
-            return (
-              <div className="space-y-4">
-                {loadingClientPayments ? (
-                  <div className="flex justify-center py-8">
-                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                  </div>
-                ) : payments.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    No payment installments recorded yet.
-                  </p>
-                ) : (
-                  <div className="space-y-4 border-l-2 border-border ml-2 pl-5">
-                    {payments.map((payment: any, index: number) => {
-                      const date = payment.verifiedAt || payment.verified_at || payment.paymentLinkSentAt || payment.payment_link_sent_at;
-                      const upsellId = String(payment.upsellCrossSellId ?? '').trim();
-                      const upsellType = upsellId ? upsellTypeMap.get(upsellId) : undefined;
-                      return (
-                        <div
-                          key={payment.paymentId || payment.payment_id || index}
-                          className="relative rounded-md border border-border p-3"
-                        >
-                          <span className="absolute -left-[1.85rem] top-4 h-3 w-3 rounded-full border-2 border-background bg-primary" />
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="font-medium">{payment.installmentLabel || payment.installment_label || 'Custom'}</p>
-                                {upsellType && <UpsellTypeBadge type={upsellType} />}
-                              </div>
-                              <p className="text-xs text-muted-foreground">
-                                {date ? new Date(date).toLocaleDateString('en-IN') : 'Date unavailable'}
-                              </p>
-                            </div>
-                            <p className="font-medium tabular-nums">{formatINR(Number(payment.amount || 0))}</p>
-                          </div>
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            <Badge variant={payment.paymentMode === 'Cash' || payment.payment_mode === 'Cash' ? 'secondary' : 'outline'}>
-                              {payment.paymentMode || payment.payment_mode || 'Online'}
-                            </Badge>
-                            <Badge variant="outline">{payment.paymentStatus || payment.payment_status || 'Pending'}</Badge>
-                          </div>
-                          {(payment.cashCollectedBy || payment.cash_collected_by) && (
-                            <p className="mt-2 text-xs text-muted-foreground">
-                              Collected by: {payment.cashCollectedBy || payment.cash_collected_by}
-                            </p>
-                          )}
-                          {(payment.utrNumber || payment.utr_number) &&
-                            (payment.utrNumber || payment.utr_number) !== 'Not provided' && (
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                UTR / Ref: {payment.utrNumber || payment.utr_number}
-                              </p>
-                            )}
-                          {(payment.screenshotUrl || payment.screenshot_url) && (
-                            <a
-                              href={payment.screenshotUrl || payment.screenshot_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="mt-2 inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 hover:bg-amber-500/20 transition-colors"
-                            >
-                              <ExternalLink className="h-3 w-3" />
-                              View Payment Screenshot
-                            </a>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-3 rounded-md bg-muted p-3 text-sm tabular-nums">
-                  <div>
-                    <p className="text-muted-foreground">Total collected</p>
-                    <p className="font-medium">{formatINR(totalCollected)}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">Remaining</p>
-                    <p className="font-medium">{formatINR(remaining)}</p>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

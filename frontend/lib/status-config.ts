@@ -4,40 +4,40 @@ export const STATUS_META: Record<
   ProjectStatus,
   { label: string; color: string; bg: string; border: string }
 > = {
-  new_lead: { label: 'New Lead', color: '#6B7280', bg: '#F3F4F6', border: '#E5E7EB' }, // gray-500, gray-100, gray-200
-  requirements_filled: { label: 'Requirements Filled', color: '#3B82F6', bg: '#EFF6FF', border: '#BFDBFE' }, // blue-500, blue-50, blue-200
-  proposal_sent: { label: 'Proposal Sent', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' }, // amber-600, amber-50, amber-200
-  payment_pending: { label: 'Payment Pending', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-  payment_done: { label: 'Payment Done', color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0' }, // green-600, green-50, green-200
-  shoot_scheduled: { label: 'Shoot Scheduled', color: '#3B82F6', bg: '#EFF6FF', border: '#BFDBFE' },
-  footage_received: { label: 'Footage Received', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-  editor_assigned: { label: 'Editor Assigned', color: '#6B7280', bg: '#F3F4F6', border: '#E5E7EB' },
-  editing: { label: 'Editing', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-  draft_sent: { label: 'Draft Sent', color: '#3B82F6', bg: '#EFF6FF', border: '#BFDBFE' },
-  in_revision: { label: 'In Revision', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-  approved: { label: 'Approved', color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0' },
-  delivered: { label: 'Delivered', color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0' },
-  closed: { label: 'Closed', color: '#6B7280', bg: '#F3F4F6', border: '#E5E7EB' },
+  new_lead: { label: 'New Lead', color: 'hsl(var(--muted-foreground))', bg: 'hsl(var(--muted-foreground) / 0.13)', border: 'transparent' },
+  requirements_filled: { label: 'Requirements Filled', color: 'hsl(var(--info))', bg: 'hsl(var(--info) / 0.13)', border: 'transparent' },
+  proposal_sent: { label: 'Proposal Sent', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  payment_pending: { label: 'Payment Pending', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  payment_done: { label: 'Payment Done', color: 'hsl(var(--success))', bg: 'hsl(var(--success) / 0.13)', border: 'transparent' },
+  shoot_scheduled: { label: 'Shoot Scheduled', color: 'hsl(var(--info))', bg: 'hsl(var(--info) / 0.13)', border: 'transparent' },
+  footage_received: { label: 'Footage Received', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  editor_assigned: { label: 'Editor Assigned', color: 'hsl(var(--muted-foreground))', bg: 'hsl(var(--muted-foreground) / 0.13)', border: 'transparent' },
+  editing: { label: 'Editing', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  draft_sent: { label: 'Draft Sent', color: 'hsl(var(--info))', bg: 'hsl(var(--info) / 0.13)', border: 'transparent' },
+  in_revision: { label: 'In Revision', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  approved: { label: 'Approved', color: 'hsl(var(--success))', bg: 'hsl(var(--success) / 0.13)', border: 'transparent' },
+  delivered: { label: 'Delivered', color: 'hsl(var(--success))', bg: 'hsl(var(--success) / 0.13)', border: 'transparent' },
+  closed: { label: 'Closed', color: 'hsl(var(--muted-foreground))', bg: 'hsl(var(--muted-foreground) / 0.13)', border: 'transparent' },
 };
 
 export const PAYMENT_META: Record<
   PaymentStatus,
   { label: string; color: string; bg: string; border: string }
 > = {
-  unpaid: { label: 'Unpaid', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA' }, // red-600, red-50, red-200
-  partial: { label: 'Partial', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-  paid: { label: 'Paid', color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0' },
-  overdue: { label: 'Overdue', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA' },
+  unpaid: { label: 'Unpaid', color: 'hsl(var(--danger))', bg: 'hsl(var(--danger) / 0.13)', border: 'transparent' },
+  partial: { label: 'Partial', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  paid: { label: 'Paid', color: 'hsl(var(--success))', bg: 'hsl(var(--success) / 0.13)', border: 'transparent' },
+  overdue: { label: 'Overdue', color: 'hsl(var(--danger))', bg: 'hsl(var(--danger) / 0.13)', border: 'transparent' },
 };
 
 export const PRIORITY_META: Record<
   Priority,
   { label: string; color: string; bg: string; border: string }
 > = {
-  low: { label: 'Low', color: '#6B7280', bg: '#F3F4F6', border: '#E5E7EB' },
-  medium: { label: 'Medium', color: '#3B82F6', bg: '#EFF6FF', border: '#BFDBFE' },
-  high: { label: 'High', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-  urgent: { label: 'Urgent', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA' },
+  low: { label: 'Low', color: 'hsl(var(--muted-foreground))', bg: 'hsl(var(--muted-foreground) / 0.13)', border: 'transparent' },
+  medium: { label: 'Medium', color: 'hsl(var(--info))', bg: 'hsl(var(--info) / 0.13)', border: 'transparent' },
+  high: { label: 'High', color: 'hsl(var(--warning))', bg: 'hsl(var(--warning) / 0.13)', border: 'transparent' },
+  urgent: { label: 'Urgent', color: 'hsl(var(--danger))', bg: 'hsl(var(--danger) / 0.13)', border: 'transparent' },
 };
 
 export const STATUS_ORDER: ProjectStatus[] = [

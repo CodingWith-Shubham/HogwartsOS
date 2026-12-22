@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect } from 'react';
-import { AlertOctagon, RotateCcw } from 'lucide-react';
 
 export default function GlobalError({
   error,
@@ -16,26 +15,18 @@ export default function GlobalError({
 
   return (
     <html lang="en">
-      <body className="min-h-screen bg-background text-foreground flex items-center justify-center p-4 antialiased">
-        <div className="max-w-md w-full border border-destructive/20 bg-card p-8 rounded-lg shadow-2xl text-center space-y-6">
-          <div className="mx-auto h-12 w-12 rounded-full bg-destructive/10 flex items-center justify-center text-destructive border border-destructive/20">
-            <AlertOctagon className="h-6 w-6" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-2xl font-bold tracking-tight">Critical Error</h1>
-            <p className="text-sm text-muted-foreground">
-              A critical application error occurred.
-            </p>
-          </div>
-          <div className="bg-destructive/5 border border-destructive/10 rounded-lg p-4 font-mono text-xs text-destructive text-left overflow-x-auto">
-            {error.message || 'Root Application Crash'}
-          </div>
+      <body className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground antialiased">
+        <div className="w-full max-w-md">
+          <h1 className="text-2xl font-semibold tracking-[-0.01em]">The CRM could not load</h1>
+          <p className="mt-1 text-muted-foreground">Reload it. If it keeps happening, share the message below with your admin.</p>
+          <p className="mt-5 overflow-auto break-words rounded-md bg-muted p-3 text-sm">
+            {error.message || 'Unknown error'}
+          </p>
           <button
             onClick={() => reset()}
-            className="w-full inline-flex items-center justify-center gap-2 bg-primary text-primary-foreground hover:bg-primary/95 h-10 px-4 py-2 rounded-md font-medium text-sm transition-colors"
+            className="mt-6 inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
-            <RotateCcw className="h-4 w-4" />
-            Refresh Application
+            Reload
           </button>
         </div>
       </body>

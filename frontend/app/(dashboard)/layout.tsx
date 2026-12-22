@@ -13,9 +13,10 @@ import {
 } from '@/components/ui/sheet';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
-import { getNavForRole } from '@/lib/navigation';
+import { getNavForRole, getPageTabs, isActivePath, MOVED_PAGES } from '@/lib/navigation';
+import { Brand } from '@/components/layout/Brand';
+import { NavList } from '@/components/layout/NavList';
 import { useAuth } from '@/lib/auth-context';
-import { Film } from 'lucide-react';
 import ChatBot from '@/components/shared/ChatBot';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -26,13 +27,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { user, isLoading } = useAuth();
   const navItems = useMemo(() => (user ? getNavForRole(user.role) : []), [user]);
 
+  const pageTabs = user ? getPageTabs(user.role, pathname) : [];
+
   useEffect(() => {
     if (isLoading || !user) return;
     const allowed = navItems.some(
       (item) => pathname === item.href || pathname.startsWith(item.href + '/')
     );
     if (!allowed && pathname !== '/') {
-      router.replace(user.redirectTo);
+      router.replace(MOVED_PAGES[pathname] ?? user.redirectTo);
     }
   }, [user, isLoading, pathname, navItems, router]);
 
@@ -50,45 +53,42 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
 
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetContent side="left" className="w-[240px] p-0">
-            <SheetHeader className="p-4 border-b border-border">
-              <SheetTitle className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary border border-border">
-                  <Film className="h-4 w-4" />
-                </div>
-                Howgarts Media
+          <SheetContent side="left" className="flex w-[260px] flex-col gap-0 bg-sidebar p-0">
+            <SheetHeader className="flex h-14 justify-center space-y-0 px-4">
+              <SheetTitle>
+                <Brand />
               </SheetTitle>
             </SheetHeader>
-            <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
-              {navItems.map((item) => {
-                const active = pathname === item.href || pathname.startsWith(item.href + '/');
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className={cn(
-                      'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors relative',
-                      active
-                        ? 'bg-secondary text-foreground'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50'
-                    )}
-                  >
-                    {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-r bg-foreground" />}
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
+            {user && <NavList role={user.role} onNavigate={() => setMobileOpen(false)} />}
           </SheetContent>
         </Sheet>
 
         <div className="flex flex-1 flex-col min-w-0">
           <Header onMenuClick={() => setMobileOpen(true)} />
           <main className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-[1400px] p-4 md:p-6 lg:p-8 animate-fade-in">
+            <div className="mx-auto max-w-[1400px] px-4 pb-24 pt-5 md:px-8 md:pt-7">
+              {pageTabs.length > 0 && (
+                <nav aria-label="Section" className="mb-6 flex h-10 gap-6 border-b">
+                  {pageTabs.map((tab) => {
+                    const active = isActivePath(pathname, tab.href);
+                    return (
+                      <Link
+                        key={tab.href}
+                        href={tab.href}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn(
+                          '-mb-px flex items-center border-b-2 text-sm font-medium transition-colors',
+                          active
+                            ? 'border-foreground text-foreground'
+                            : 'border-transparent text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {tab.tabLabel ?? tab.label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              )}
               {children}
             </div>
           </main>

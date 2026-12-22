@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StatCard } from '@/components/shared/StatCard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -119,7 +120,7 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
   const columns: Column<SalesTarget>[] = [
     {
       key: 'salesPersonName',
-      header: 'Sales Rep',
+      header: 'Name',
       sortable: true,
       cell: (row) => <span className="font-medium">{row.salesPersonName}</span>,
       mobilePrimary: true,
@@ -132,18 +133,18 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
     },
     {
       key: 'achieved',
-      header: 'Achieved',
+      header: 'Sold',
       sortable: true,
-      cell: (row) => <span className="tabular-nums text-green-500 font-medium">{formatINR(row.achieved)}</span>,
+      cell: (row) => <span className="tabular-nums text-success font-medium">{formatINR(row.achieved)}</span>,
     },
     {
       key: 'achievementPercentage',
       header: 'Progress',
       sortable: true,
       cell: (row) => {
-        let colorClass = 'bg-red-500';
-        if (row.achievementPercentage >= 100) colorClass = 'bg-green-500';
-        else if (row.achievementPercentage >= 50) colorClass = 'bg-amber-500';
+        let colorClass = 'bg-danger';
+        if (row.achievementPercentage >= 100) colorClass = 'bg-success';
+        else if (row.achievementPercentage >= 50) colorClass = 'bg-warning';
 
         return (
           <div className="flex flex-col gap-1 w-full max-w-[150px]">
@@ -173,7 +174,7 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="flex items-center gap-2">
-          <Label htmlFor="period-selector" className="whitespace-nowrap">Period:</Label>
+          <Label htmlFor="period-selector" className="whitespace-nowrap">Month</Label>
           <Input 
             id="period-selector" 
             type="month" 
@@ -185,56 +186,16 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
         
         {isManager && (
           <Button onClick={() => setSetTargetOpen(true)}>
-            <Target className="w-4 h-4 mr-2" /> Set Target
+            Set target
           </Button>
         )}
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-sm font-medium">Total Target</CardTitle>
-            <Target className="w-4 h-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{formatINR(summary.totalTarget)}</div>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-sm font-medium">Total Achieved</CardTitle>
-            <TrendingUp className="w-4 h-4 text-green-500" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-green-500">{formatINR(summary.totalAchieved)}</div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-sm font-medium">Overall Progress</CardTitle>
-            {summary.overallPercentage >= 100 ? (
-              <CheckCircle className="w-4 h-4 text-green-500" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-amber-500" />
-            )}
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{summary.overallPercentage.toFixed(1)}%</div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-sm font-medium">Reps On Track</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">
-              {summary.onTrackCount} <span className="text-sm font-normal text-muted-foreground">/ {summary.totalReps}</span>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard title="Target" value={formatINR(summary.totalTarget)} />
+        <StatCard title="Sold so far" value={formatINR(summary.totalAchieved)} />
+        <StatCard title="Progress" value={`${Math.round(summary.overallPercentage)}%`} />
+        <StatCard title="People on track" value={`${summary.onTrackCount} of ${summary.totalReps}`} />
       </div>
 
       {loading ? (
@@ -246,11 +207,10 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
           <CardContent className="p-0">
             {targets.length === 0 ? (
               <div className="py-20 text-center flex flex-col items-center justify-center">
-                <Target className="w-12 h-12 text-muted-foreground/30 mb-4" />
-                <h3 className="text-lg font-medium text-muted-foreground">No targets set for {new Date(period + '-01').toLocaleDateString('default', { month: 'long', year: 'numeric' })}</h3>
+                <p className="text-muted-foreground">No targets set for {new Date(period + '-01').toLocaleDateString('default', { month: 'long', year: 'numeric' })}</p>
                 {isManager && (
                   <Button variant="outline" className="mt-4" onClick={() => setSetTargetOpen(true)}>
-                    Set First Target
+                    Set the first target
                   </Button>
                 )}
               </div>
@@ -259,7 +219,7 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
                 data={targets}
                 columns={columns}
                 searchKeys={['salesPersonName']}
-                searchPlaceholder="Search sales rep..."
+                searchPlaceholder="Search name"
               />
             )}
           </CardContent>
@@ -269,7 +229,7 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
       <Dialog open={setTargetOpen} onOpenChange={setSetTargetOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Set Sales Target</DialogTitle>
+            <DialogTitle>Set a sales target</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSaveTarget} className="space-y-4 pt-4">
             <div className="space-y-2">
@@ -278,10 +238,10 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
             </div>
             
             <div className="space-y-2">
-              <Label>Sales Rep</Label>
+              <Label>Person</Label>
               <Select value={selectedRep} onValueChange={setSelectedRep} required>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select Rep" />
+                  <SelectValue placeholder="Choose a person" />
                 </SelectTrigger>
                 <SelectContent>
                   {salesMembers.map(rep => (
@@ -292,7 +252,7 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
             </div>
             
             <div className="space-y-2">
-              <Label>Target Amount (₹)</Label>
+              <Label>Target (₹)</Label>
               <Input 
                 type="number" 
                 min="0" 
@@ -308,7 +268,7 @@ export function SalesTargetTab({ salesMembers }: { salesMembers: string[] }) {
               <Button type="button" variant="outline" onClick={() => setSetTargetOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={saving}>
                 {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                Save Target
+                Set target
               </Button>
             </DialogFooter>
           </form>

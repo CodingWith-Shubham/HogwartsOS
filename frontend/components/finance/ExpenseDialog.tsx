@@ -69,10 +69,8 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
       <DialogContent className="sm:max-w-[425px]">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{expense ? 'Edit Expense' : 'Add Expense'}</DialogTitle>
-            <DialogDescription>
-              {expense ? 'Modify the details of this expense.' : 'Enter the details of the new expense.'}
-            </DialogDescription>
+            <DialogTitle>{expense ? 'Edit expense' : 'Add expense'}</DialogTitle>
+            <DialogDescription>It counts towards money spent in Finance.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
@@ -110,7 +108,7 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="description">Description (Optional)</Label>
+              <Label htmlFor="description">Description (optional)</Label>
               <Input
                 id="description"
                 value={formData.description}
@@ -123,7 +121,7 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
               Cancel
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading ? 'Saving...' : 'Save'}
+              {loading ? 'Saving' : expense ? 'Save changes' : 'Add expense'}
             </Button>
           </DialogFooter>
         </form>

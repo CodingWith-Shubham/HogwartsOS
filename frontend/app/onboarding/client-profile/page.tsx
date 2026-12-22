@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { User, Building, Phone, Mail, Globe, Clock, MessageSquare, Sliders, Music, CheckCircle, Sparkles, Loader2 } from 'lucide-react';
+import { AuthShell } from '@/components/layout/AuthShell';
 import { toast } from 'sonner';
 
 function OnboardingForm() {
@@ -151,150 +152,123 @@ function OnboardingForm() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black/95 text-white">
-        <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
-        <p className="text-muted-foreground animate-pulse">Loading your profile...</p>
+      <div className="flex min-h-screen items-center justify-center gap-2 bg-background text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Loading your profile
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black/95 p-4">
-        <Card className="max-w-md w-full bg-black/50 border-red-500/20 backdrop-blur-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto bg-red-500/10 w-16 h-16 rounded-full flex items-center justify-center mb-4">
-              <span className="text-red-500 text-2xl">!</span>
-            </div>
-            <CardTitle className="text-red-500">Link Invalid</CardTitle>
-            <CardDescription className="text-red-400/80 mt-2">{error}</CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
+      <AuthShell title="This link does not work" description={error}>
+        <p>Ask your contact at Hogwarts Media to send you a new one.</p>
+      </AuthShell>
     );
   }
 
   if (success) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black/95 p-4">
-        <Card className="max-w-md w-full bg-black/50 border-green-500/20 backdrop-blur-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto bg-green-500/10 w-16 h-16 rounded-full flex items-center justify-center mb-4">
-              <CheckCircle className="text-green-500 w-8 h-8" />
-            </div>
-            <CardTitle className="text-green-500">Profile Completed!</CardTitle>
-            <CardDescription className="text-green-400/80 mt-2 text-base">
-              Thank you for providing your details. Our team will use this information to perfectly tailor our editing style to your brand.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex justify-center pb-8">
-            <Button variant="outline" className="border-green-500/20 hover:bg-green-500/10" onClick={() => window.close()}>
-              You can now close this tab
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <AuthShell
+        title="Thank you, your profile is saved"
+        description="Our editors will use it to match your videos to your brand."
+      >
+        <p>You can close this tab.</p>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-primary/10 via-background to-background py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-      <div className="absolute top-0 left-0 w-full h-[500px] bg-primary/5 blur-[120px] rounded-full mix-blend-screen pointer-events-none" />
-      
-      <div className="max-w-4xl mx-auto relative z-10">
-        <div className="text-center mb-10">
-          <div className="inline-flex items-center justify-center p-3 bg-primary/10 rounded-full mb-4 ring-1 ring-primary/20 shadow-[0_0_30px_rgba(var(--primary),0.3)]">
-            <Sparkles className="w-8 h-8 text-primary" />
-          </div>
-          <h1 className="text-4xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-b from-white to-white/60 mb-3">
-            Hogwarts Studio Onboarding
-          </h1>
-          <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-            Help us understand your brand and preferences better so we can craft the perfect videos for you.
+    <div className="min-h-screen bg-background px-4 py-12 text-foreground sm:px-6">
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-8">
+          <p className="font-semibold">Hogwarts Media</p>
+          <h1 className="mt-6 text-2xl font-semibold tracking-[-0.01em]">Tell us about your brand</h1>
+          <p className="mt-1 text-muted-foreground">
+            Fill in what you know. Our editors work from these answers.
           </p>
         </div>
 
         <form onSubmit={handleSubmit}>
           <div className="w-full">
-            <Card className="bg-black/40 border-border/50 backdrop-blur-xl shadow-2xl overflow-hidden rounded-2xl mt-8">
-              <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary/0 via-primary to-primary/0 opacity-30" />
+            <Card className="overflow-hidden rounded-lg mt-8">
               
               <div className="m-0 focus-visible:outline-none">
                 <CardHeader>
-                  <CardTitle>Style & Branding</CardTitle>
+                  <CardTitle>Style and branding</CardTitle>
                   <CardDescription>Tell us how you want your videos to look and feel.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6 pb-8">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-2 md:col-span-2">
-                      <Label htmlFor="brandingGuidelines" className="text-muted-foreground">Branding Guidelines & Fonts</Label>
-                      <Textarea id="brandingGuidelines" name="brandingGuidelines" value={formData.brandingGuidelines} onChange={handleChange} className="min-h-[100px] bg-black/20 border-border/50 resize-y focus-visible:ring-primary/30" placeholder="Links to your brand kit, specific fonts to use, hex codes, etc..." />
+                      <Label htmlFor="brandingGuidelines">Brand guidelines and fonts</Label>
+                      <Textarea id="brandingGuidelines" name="brandingGuidelines" value={formData.brandingGuidelines} onChange={handleChange} className="min-h-[100px] resize-y" placeholder="Links to your brand kit, specific fonts to use, hex codes, etc" />
                     </div>
                     
                     <div className="space-y-2">
-                      <Label htmlFor="preferredEditingStyle" className="text-muted-foreground">Preferred Editing Style</Label>
-                      <Input id="preferredEditingStyle" name="preferredEditingStyle" value={formData.preferredEditingStyle} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="Fast-paced, documentary, minimalist, cinematic..." />
+                      <Label htmlFor="preferredEditingStyle">Editing style</Label>
+                      <Input id="preferredEditingStyle" name="preferredEditingStyle" value={formData.preferredEditingStyle} onChange={handleChange} placeholder="Fast-paced, documentary, minimalist, cinematic" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="preferredLanguage" className="text-muted-foreground">Preferred Language</Label>
-                      <Input id="preferredLanguage" name="preferredLanguage" value={formData.preferredLanguage} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="English, Hindi, etc..." />
+                      <Label htmlFor="preferredLanguage">Language</Label>
+                      <Input id="preferredLanguage" name="preferredLanguage" value={formData.preferredLanguage} onChange={handleChange} className="" placeholder="English, Hindi, etc" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="colorPreferences" className="text-muted-foreground">Color Preferences</Label>
-                      <Input id="colorPreferences" name="colorPreferences" value={formData.colorPreferences} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="Hex codes (#FF0000) or Moody/Vibrant..." />
+                      <Label htmlFor="colorPreferences">Colours</Label>
+                      <Input id="colorPreferences" name="colorPreferences" value={formData.colorPreferences} onChange={handleChange} className="" placeholder="Hex codes (#FF0000) or Moody/Vibrant" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="fontPreferences" className="text-muted-foreground">Font Preferences</Label>
-                      <Input id="fontPreferences" name="fontPreferences" value={formData.fontPreferences} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="Inter, Montserrat, Futura..." />
+                      <Label htmlFor="fontPreferences">Fonts</Label>
+                      <Input id="fontPreferences" name="fontPreferences" value={formData.fontPreferences} onChange={handleChange} className="" placeholder="Inter, Montserrat, Futura" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="musicPreferences" className="text-muted-foreground">Music Preferences</Label>
-                      <Input id="musicPreferences" name="musicPreferences" value={formData.musicPreferences} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="Upbeat, lofi, dramatic, corporate..." />
+                      <Label htmlFor="musicPreferences">Music</Label>
+                      <Input id="musicPreferences" name="musicPreferences" value={formData.musicPreferences} onChange={handleChange} className="" placeholder="Upbeat, lofi, dramatic, corporate" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="subtitlePreferences" className="text-muted-foreground">Subtitle Preferences</Label>
-                      <Input id="subtitlePreferences" name="subtitlePreferences" value={formData.subtitlePreferences} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="Alex Hormozi style, clean, captions..." />
+                      <Label htmlFor="subtitlePreferences">Subtitles</Label>
+                      <Input id="subtitlePreferences" name="subtitlePreferences" value={formData.subtitlePreferences} onChange={handleChange} className="" placeholder="Alex Hormozi style, clean, captions" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="deliveryFormat" className="text-muted-foreground">Delivery Format</Label>
-                      <Input id="deliveryFormat" name="deliveryFormat" value={formData.deliveryFormat} onChange={handleChange} className="bg-black/20 border-border/50 focus-visible:ring-primary/30" placeholder="4K MP4 (16:9), 1080p Vertical (9:16)..." />
+                      <Label htmlFor="deliveryFormat">Delivery format</Label>
+                      <Input id="deliveryFormat" name="deliveryFormat" value={formData.deliveryFormat} onChange={handleChange} className="" placeholder="4K MP4 (16:9), 1080p Vertical (9:16)" />
                     </div>
                     
                     <div className="space-y-2 md:col-span-2">
-                      <Label htmlFor="revisionExpectations" className="text-muted-foreground">Revision Expectations & Turnaround</Label>
-                      <Textarea id="revisionExpectations" name="revisionExpectations" value={formData.revisionExpectations} onChange={handleChange} className="min-h-[80px] bg-black/20 border-border/50 resize-y focus-visible:ring-primary/30" placeholder="Requires 24h turnaround for drafts; expects precise timestamps..." />
+                      <Label htmlFor="revisionExpectations">Revisions and turnaround</Label>
+                      <Textarea id="revisionExpectations" name="revisionExpectations" value={formData.revisionExpectations} onChange={handleChange} className="min-h-[80px] resize-y" placeholder="Requires 24h turnaround for drafts; expects precise timestamps" />
                     </div>
 
                     <div className="space-y-2 md:col-span-2">
-                      <Label htmlFor="additionalPreferences" className="text-muted-foreground">Any other notes or preferences?</Label>
-                      <Textarea id="additionalPreferences" name="additionalPreferences" value={formData.additionalPreferences} onChange={handleChange} className="min-h-[100px] bg-black/20 border-border/50 resize-y focus-visible:ring-primary/30" placeholder="Channels you like, things to avoid, general vibe you are going for..." />
+                      <Label htmlFor="additionalPreferences">Any other notes or preferences?</Label>
+                      <Textarea id="additionalPreferences" name="additionalPreferences" value={formData.additionalPreferences} onChange={handleChange} className="min-h-[100px] resize-y" placeholder="Channels you like, things to avoid, general vibe you are going for" />
                     </div>
                     
                     <div className="space-y-2">
-                      <Label htmlFor="referenceLinks" className="text-muted-foreground">Reference Links</Label>
-                      <Textarea id="referenceLinks" name="referenceLinks" value={formData.referenceLinks} onChange={handleChange} className="min-h-[100px] bg-black/20 border-border/50 resize-y focus-visible:ring-primary/30" placeholder="Add reference video links, inspiration channels..." />
+                      <Label htmlFor="referenceLinks">Reference links</Label>
+                      <Textarea id="referenceLinks" name="referenceLinks" value={formData.referenceLinks} onChange={handleChange} className="min-h-[100px] resize-y" placeholder="Add reference video links, inspiration channels" />
                     </div>
 
                     <div className="space-y-2">
-                      <Label className="text-muted-foreground">Attachments</Label>
+                      <Label>Attachments</Label>
                       <div className="flex flex-col gap-2">
                         <Input
                           type="file"
                           onChange={handleFileUpload}
                           disabled={uploadingAttachment}
-                          className="bg-black/20 border-border/50 focus-visible:ring-primary/30"
+                          className=""
                         />
                         {uploadingAttachment && <p className="text-xs text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin inline mr-1" /> Uploading...</p>}
                         {formData.attachments && formData.attachments.length > 0 && (
                           <div className="mt-2 space-y-1">
                             {formData.attachments.map((url, i) => (
-                              <div key={i} className="flex items-center justify-between p-2 rounded border border-border/50 bg-black/20 text-xs">
+                              <div key={i} className="flex items-center justify-between p-2 rounded border text-xs">
                                 <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline truncate max-w-[200px]">
                                   {url.split('/').pop()}
                                 </a>
@@ -302,7 +276,7 @@ function OnboardingForm() {
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="h-6 w-6 p-0 text-red-500 hover:text-red-600"
+                                  className="h-6 w-6 p-0 text-danger hover:text-danger"
                                   onClick={() => setFormData(prev => ({
                                     ...prev,
                                     attachments: prev.attachments.filter((_, index) => index !== i)
@@ -318,15 +292,15 @@ function OnboardingForm() {
                     </div>
                   </div>
                   
-                  <div className="flex justify-end pt-6 border-t border-border/30 mt-8">
-                    <Button type="submit" disabled={saving} className="rounded-full px-10 shadow-lg shadow-primary/30 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold">
+                  <div className="flex justify-end pt-6 border-t mt-8">
+                    <Button type="submit" disabled={saving} className="">
                       {saving ? (
                         <>
                           <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                          Saving...
+                          Saving
                         </>
                       ) : (
-                        'Submit Profile'
+                        'Save profile'
                       )}
                     </Button>
                   </div>
@@ -343,7 +317,7 @@ function OnboardingForm() {
 export default function ClientProfileOnboardingPage() {
   return (
     <Suspense fallback={
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black/95">
+      <div className="flex flex-col items-center justify-center min-h-screen">
         <Loader2 className="w-10 h-10 animate-spin text-primary" />
       </div>
     }>

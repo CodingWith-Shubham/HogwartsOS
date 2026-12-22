@@ -67,7 +67,7 @@ export function ViewSentProposalDialog({
             </div>
             <div className="space-y-2">
               <Label>Cost</Label>
-              <Input value={formatINR(Number(lead.cost || 0))} readOnly className="bg-muted text-green-600 font-semibold" />
+              <Input value={formatINR(Number(lead.cost || 0))} readOnly className="bg-muted text-success font-semibold" />
             </div>
           </div>
           <div className="space-y-2">
@@ -75,7 +75,7 @@ export function ViewSentProposalDialog({
             <div className="flex flex-wrap gap-2">
               {serviceNotes.length > 0 ? (
                 serviceNotes.map((note, i) => (
-                  <span key={i} className="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-700/10 dark:bg-blue-900/30 dark:text-blue-400">
+                  <span key={i} className="inline-flex items-center rounded-md bg-info/10 px-2 py-1 text-xs font-medium text-info ring-1 ring-inset ring-info/10">
                     {note}
                   </span>
                 ))

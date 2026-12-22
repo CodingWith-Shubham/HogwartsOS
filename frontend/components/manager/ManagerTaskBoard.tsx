@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -122,27 +122,28 @@ export function ManagerTaskBoard({ editors, canReallocate }: Props) {
 
   return (
     <Card className="mb-6">
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle className="text-base">Task Board</CardTitle>
-        <Button variant="outline" size="sm" onClick={refresh}>
-          Refresh
-        </Button>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <Input
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filter by shoot ID, edit ID, or client"
-        />
+      <CardContent className="p-5">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <Input
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder="Find a client"
+            aria-label="Find a client, shoot or edit"
+            className="h-9 max-w-xs"
+          />
+          <Button variant="outline" size="sm" onClick={refresh}>
+            Refresh
+          </Button>
+        </div>
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading tasks…</p>
         ) : groups.length === 0 ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">No individual editing tasks yet.</p>
+          <p className="py-4 text-center text-sm text-muted-foreground">No editing tasks yet.</p>
         ) : (
-          <Accordion type="multiple" className="w-full space-y-4">
+          <Accordion type="multiple" className="w-full">
             {groups.map(([client, group]) => (
-              <AccordionItem key={client} value={client} className="rounded-lg border bg-card text-card-foreground shadow-sm overflow-hidden">
-                <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/50">
+              <AccordionItem key={client} value={client} className="last:border-b-0">
+                <AccordionTrigger className="py-3.5 hover:no-underline">
                   <div className="flex items-center gap-2 font-semibold">
                     {client}
                     <Badge variant="secondary" className="ml-2">
@@ -150,21 +151,21 @@ export function ManagerTaskBoard({ editors, canReallocate }: Props) {
                     </Badge>
                   </div>
                 </AccordionTrigger>
-                <AccordionContent className="p-4 pt-2 border-t">
-                  <div className="grid gap-2 md:grid-cols-2">
+                <AccordionContent className="pb-4">
+                  <div className="divide-y border-t">
                     {group.map((task) => (
-                      <div key={task.task_id} className="rounded-md border border-border p-3 space-y-2">
+                      <div key={task.task_id} className="py-3">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="font-medium capitalize">
                               {task.task_label || (task.task_type ? task.task_type.replace(/_/g, ' ') : 'other')}
                             </p>
-                            <p className="text-xs text-muted-foreground">{task.assigned_to_name || 'Unassigned'}</p>
+                            <p className="text-[13px] text-muted-foreground">{task.assigned_to_name || 'Unassigned'}</p>
                           </div>
                           <Badge variant="outline">{task.status}</Badge>
                         </div>
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs text-muted-foreground">Deadline: {task.deadline_at || '-'}</p>
+                          <p className="text-[13px] text-muted-foreground">{task.deadline_at ? `Due ${new Date(task.deadline_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : 'No deadline'}</p>
                           <div className="flex items-center gap-1.5">
                             <Button
                               size="sm"
@@ -174,11 +175,11 @@ export function ManagerTaskBoard({ editors, canReallocate }: Props) {
                                 setProfileModalOpen(true);
                               }}
                             >
-                              <UserCheck className="mr-1.5 h-3.5 w-3.5" /> Profile
+                              Client profile
                             </Button>
                             {canReallocate && task.status === 'Assigned' && (
                               <Button size="sm" variant="outline" onClick={() => begin(task)}>
-                                Reallocate
+                                Change editor
                               </Button>
                             )}
                           </div>
@@ -196,7 +197,7 @@ export function ManagerTaskBoard({ editors, canReallocate }: Props) {
       <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reallocate Task</DialogTitle>
+            <DialogTitle>Change editor</DialogTitle>
             <DialogDescription>{selected?.task_label || 'Move this task to another editor.'}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -244,7 +245,7 @@ export function ManagerTaskBoard({ editors, canReallocate }: Props) {
               Cancel
             </Button>
             <Button onClick={confirm} disabled={saving}>
-              Confirm
+              Change editor
             </Button>
           </DialogFooter>
         </DialogContent>

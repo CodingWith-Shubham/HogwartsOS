@@ -16,8 +16,8 @@ export function LeadStatusBadge({ status, className }: LeadStatusBadgeProps) {
 
   return (
     <span
-      className={cn('inline-flex items-center justify-center rounded-full border px-2.5 h-6 text-xs font-medium whitespace-nowrap', className)}
-      style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
+      className={cn('inline-flex items-center justify-center rounded-full px-2 h-[22px] text-xs font-medium whitespace-nowrap', className)}
+      style={{ color: meta.color, backgroundColor: meta.bg }}
     >
       {meta.label}
     </span>
@@ -33,8 +33,8 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
   const meta = STATUS_META[status];
   return (
     <span
-      className={cn('inline-flex items-center justify-center rounded-full border px-2.5 h-6 text-xs font-medium whitespace-nowrap', className)}
-      style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
+      className={cn('inline-flex items-center justify-center rounded-full px-2 h-[22px] text-xs font-medium whitespace-nowrap', className)}
+      style={{ color: meta.color, backgroundColor: meta.bg }}
     >
       {meta.label}
     </span>
@@ -50,8 +50,8 @@ export function PaymentBadge({ status, className }: PaymentBadgeProps) {
   const meta = PAYMENT_META[status];
   return (
     <span
-      className={cn('inline-flex items-center justify-center rounded-full border px-2.5 h-6 text-xs font-medium whitespace-nowrap', className)}
-      style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
+      className={cn('inline-flex items-center justify-center rounded-full px-2 h-[22px] text-xs font-medium whitespace-nowrap', className)}
+      style={{ color: meta.color, backgroundColor: meta.bg }}
     >
       {meta.label}
     </span>
@@ -67,8 +67,8 @@ export function PriorityBadge({ priority, className }: PriorityBadgeProps) {
   const meta = PRIORITY_META[priority];
   return (
     <span
-      className={cn('inline-flex items-center justify-center rounded-full border px-2.5 h-6 text-xs font-medium whitespace-nowrap', className)}
-      style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
+      className={cn('inline-flex items-center justify-center rounded-full px-2 h-[22px] text-xs font-medium whitespace-nowrap', className)}
+      style={{ color: meta.color, backgroundColor: meta.bg }}
     >
       {meta.label}
     </span>

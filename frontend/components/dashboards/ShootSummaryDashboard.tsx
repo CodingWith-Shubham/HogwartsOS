@@ -87,37 +87,37 @@ export function ShootSummaryDashboard() {
           title="Today's Shoots" 
           value={stats.todayShoots} 
           icon={Camera} 
-          className="bg-gradient-to-br from-indigo-500/10 to-purple-500/10 border-indigo-500/20"
+          className="border-info/20"
         />
         <StatCard 
           title="Upcoming" 
           value={stats.upcoming} 
           icon={Calendar} 
-          className="bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border-blue-500/20"
+          className="border-info/20"
         />
         <StatCard 
           title="Pending Uploads" 
           value={stats.pendingUploads} 
           icon={UploadCloud} 
-          className="bg-gradient-to-br from-amber-500/10 to-yellow-500/10 border-amber-500/20"
+          className="border-warning/20"
         />
         <StatCard 
           title="Completed" 
           value={stats.completed} 
           icon={CheckCircle} 
-          className="bg-gradient-to-br from-emerald-500/10 to-green-500/10 border-emerald-500/20"
+          className="border-success/20"
         />
         <StatCard 
           title="Total Scheduled" 
           value={stats.totalScheduled} 
           icon={Clock} 
-          className="bg-gradient-to-br from-slate-500/10 to-gray-500/10 border-slate-500/20"
+          className="border-border"
         />
       </div>
 
       <div className="mt-8">
         <h3 className="text-lg font-semibold mb-4 flex items-center">
-          <Camera className="mr-2 h-5 w-5 text-indigo-500" />
+          <Camera className="mr-2 h-5 w-5 text-info" />
           Today & Upcoming Highlights
         </h3>
         {shoots.filter(s => !isTrue(s.driveLinkUploaded)).length === 0 ? (
@@ -129,13 +129,13 @@ export function ShootSummaryDashboard() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {shoots.filter(s => !isTrue(s.driveLinkUploaded)).sort((a, b) => a.shootDate > b.shootDate ? 1 : -1).slice(0, 9).map(shoot => (
-              <Card key={shoot.shootId} className="overflow-hidden border-border/60 shadow-sm hover:shadow-md transition-shadow">
-                <div className={cn("h-1 w-full", shoot.shootDate === today ? "bg-gradient-to-r from-amber-500 to-orange-500" : "bg-gradient-to-r from-indigo-500 to-purple-500")} />
+              <Card key={shoot.shootId} className="overflow-hidden border-border/60 transition-shadow">
+                <div className={cn("h-1 w-full", shoot.shootDate === today ? "  " : "  ")} />
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start mb-2">
                     <h4 className="font-semibold text-sm truncate pr-2">{shoot.clientName || 'Untitled Shoot'}</h4>
                     {shoot.shootDate === today && (
-                      <Badge className="bg-amber-500/15 text-amber-600 border-amber-500/30 text-[10px] uppercase">
+                      <Badge className="bg-warning/15 text-warning border-warning/30 text-[11px]">
                         Today
                       </Badge>
                     )}
@@ -143,20 +143,20 @@ export function ShootSummaryDashboard() {
                   
                   <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground mt-3">
                     <div>
-                      <p className="font-medium text-[10px] uppercase tracking-wider">Date</p>
+                      <p className="font-medium text-[11px]">Date</p>
                       <p className="text-foreground mt-0.5">{formatDate(shoot.shootDate)}</p>
                     </div>
                     <div>
-                      <p className="font-medium text-[10px] uppercase tracking-wider">Time</p>
+                      <p className="font-medium text-[11px]">Time</p>
                       <p className="text-foreground mt-0.5">{shoot.shootStartTime || '-'} - {shoot.shootEndTime || '-'}</p>
                     </div>
                     <div>
-                      <p className="font-medium text-[10px] uppercase tracking-wider">Camera</p>
+                      <p className="font-medium text-[11px]">Camera</p>
                       <p className="text-foreground mt-0.5">{shoot.camera || '1'}</p>
                     </div>
                     <div>
-                      <p className="font-medium text-[10px] uppercase tracking-wider">Status</p>
-                      <p className="text-amber-500 font-medium mt-0.5">Pending Upload</p>
+                      <p className="font-medium text-[11px]">Status</p>
+                      <p className="text-warning font-medium mt-0.5">Pending Upload</p>
                     </div>
                   </div>
                 </CardContent>

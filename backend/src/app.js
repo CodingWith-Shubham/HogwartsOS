@@ -22,6 +22,8 @@ import financeRouter from './routes/finance.routes.js';
 import expenseRouter from './routes/expense.routes.js';
 import salesTargetRouter from './routes/salesTarget.routes.js';
 
+import { createMcpRouter } from './mcp/router.js';
+
 import errorHandler from './utils/error-handler.js';
 import { ApiError } from './utils/api-error.js';
 
@@ -58,6 +60,9 @@ app.use('/api/v1/marketing', marketingRouter);
 app.use('/api/v1/finance', financeRouter);
 app.use('/api/v1/expenses', expenseRouter);
 app.use('/api/v1/sales-targets', salesTargetRouter);
+
+// MCP connector for the client's Claude (system map + SRS inbox). See backend/src/mcp/README.md
+app.use('/mcp', createMcpRouter());
 
 app.get('/', (req, res) => {
     res.json({ message: 'Hogwarts Studio CRM Backend API Running' });

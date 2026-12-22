@@ -8,7 +8,8 @@
   "main": "app.js",
   "scripts": {
     "dev": "nodemon src/index.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "mcp:snapshot": "node src/mcp/buildSnapshot.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

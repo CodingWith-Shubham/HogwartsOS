@@ -18,10 +18,16 @@ Object.assign(process.env, {
 // Every call that leaves this machine lands here.
 const realFetch = globalThis.fetch;
 const outbox = [];
+const campaigns = [];
 let refuse = false;
 const TEMPLATES = [{ name: "shoot_reminder", status: "APPROVED", type: "TEXT", language: "English", text: "Hi {{1}}, shoot on {{2}} at {{3}}", total_parameters: 3 }];
 globalThis.fetch = async (url, options) => {
     if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, options);
+    if (String(url) === "https://aisensy.test/campaign") {
+        if (refuse) return Response.json({ message: "Campaign is not live" }, { status: 400 });
+        campaigns.push(JSON.parse(options.body));
+        return Response.json({ success: "true", submitted_message_id: `camp-${campaigns.length}` });
+    }
     if (!String(url).startsWith("https://aisensy.test/p1/")) throw new Error(`Unexpected call to ${url}`);
     if (String(url).includes("wa_template")) return Response.json(TEMPLATES);
     if (refuse) return Response.json({ message: "No credits" }, { status: 402 });
@@ -231,6 +237,46 @@ const tests = {
         const counts = await Promise.all([runAutomaticReminders(noon), runAutomaticReminders(noon)]);
         assert.equal(counts[0] + counts[1], 2);
         assert.equal((await dueReminders()).length, 0);
+    },
+    "on the BASIC plan reminders go out as campaigns, and the inbox stays closed": async () => {
+        const saved = { id: process.env.AISENSY_PROJECT_ID, pwd: process.env.AISENSY_API_PASSWORD };
+        const day = addDays(today(), 1);
+        await Client.create({ leadId: "L9", name: "Omar", phoneNumber: "+971501234567", assignedTo: "Sam", date: "01/01/2026" });
+        await Shoot.collection.insertOne({ shootId: "S-basic", leadId: "L9", clientName: "Omar", shootDate: day, shootStartTime: "11:00", bookingStatus: "confirmed" });
+        const send = () => api(manager, "whatsapp/reminders", "POST", { key: `shoot:S-basic:${day}` });
+        delete process.env.AISENSY_PROJECT_ID;
+        delete process.env.AISENSY_API_PASSWORD;
+        try {
+            assert.equal((await send()).status, 503);
+            Object.assign(process.env, { AISENSY_CAMPAIGN_KEY: "secret-key", AISENSY_CAMPAIGN_URL: "https://aisensy.test/campaign" });
+            const { data } = await api(manager, "whatsapp/settings");
+            assert.equal(data.connected, false);
+            assert.equal(data.campaigns, true);
+            assert.ok(!JSON.stringify(data).includes("secret-key"));
+            assert.equal((await api(manager, "whatsapp/settings", "PUT", { reminders: { shoot: { template: "crm_shoot", auto: false } } })).status, 200);
+            const before = outbox.length;
+            refuse = true;
+            const refused = await send();
+            refuse = false;
+            assert.equal(refused.status, 502);
+            assert.equal(refused.message, "Campaign is not live");
+            assert.equal((await send()).status, 200);
+            assert.equal((await send()).status, 404);
+            assert.equal(campaigns.length, 1);
+            const [sent] = campaigns;
+            assert.equal(sent.campaignName, "crm_shoot");
+            assert.equal(sent.destination, "+971501234567");
+            assert.equal(sent.userName, "Omar");
+            assert.equal(sent.templateParams.length, 3);
+            assert.equal(sent.templateParams[2], "11:00");
+            const c = await conv("971501234567");
+            assert.equal((await api(manager, `whatsapp/conversations/${c._id}/messages`, "POST", { text: "hi" })).status, 503);
+            assert.equal(outbox.length, before);
+        } finally {
+            refuse = false;
+            delete process.env.AISENSY_CAMPAIGN_KEY;
+            Object.assign(process.env, { AISENSY_PROJECT_ID: saved.id, AISENSY_API_PASSWORD: saved.pwd });
+        }
     },
     "payment needs proof before a person can verify it": async () => {
         await Payment.create({ paymentId: "P9", leadId: "L1", amount: 100, paymentStatus: "Pending" });

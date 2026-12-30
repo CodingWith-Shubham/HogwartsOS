@@ -14,6 +14,8 @@ import { errorText, whatsapp, type ReminderType, type Template, type WhatsappSet
 interface Status {
   settings: WhatsappSettings;
   connected: boolean;
+  /** The BASIC plan: reminders only, sent through API campaigns. */
+  campaigns: boolean;
   webhookReady: boolean;
   aiReady: boolean;
 }
@@ -68,7 +70,9 @@ export function WhatsappSetup() {
         <CardContent>
           <dl className="grid grid-cols-[1fr_auto] gap-y-2">
             {[
-              ['Send messages through AiSensy', status.connected],
+              ...(status.campaigns
+                ? [['Send reminders through AiSensy (BASIC plan)', true]]
+                : [['Send messages through AiSensy', status.connected]]),
               ['Receive messages from AiSensy', status.webhookReady],
               ['Claude for AI replies', status.aiReady],
             ].map(([label, ready]) => (
@@ -78,6 +82,11 @@ export function WhatsappSetup() {
               </div>
             ))}
           </dl>
+          {status.campaigns && (
+            <p className="mt-3 max-w-prose text-[13px] text-muted-foreground">
+              The inbox and AI replies need AiSensy’s PRO plan and a webhook, because the BASIC plan cannot pass on messages from clients.
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -123,6 +132,12 @@ export function WhatsappSetup() {
       <Card>
         <CardHeader><CardTitle>Reminders</CardTitle></CardHeader>
         <CardContent className="divide-y">
+          {status.campaigns && (
+            <p className="max-w-prose pb-4 text-[13px] text-muted-foreground">
+              For each reminder, create an API campaign in AiSensy with an approved template and set it live. Then type the campaign’s
+              name here exactly as it is there.
+            </p>
+          )}
           {REMINDERS.map(({ type, title, when, blanks }) => {
             const value = settings.reminders[type];
             // Only templates with the right number of blanks can be filled in.
@@ -134,24 +149,33 @@ export function WhatsappSetup() {
                   <p className="text-[13px] text-muted-foreground">{when}. Blanks in order: {blanks.join(', ')}.</p>
                 </div>
                 <div className="space-y-2">
-                  <Select
-                    value={value.template || NONE}
-                    onValueChange={(name) =>
-                      setReminder(
-                        type,
-                        name === NONE
-                          ? { template: '', auto: false }
-                          : { template: name, language: templates.find((t) => t.name === name)?.language ?? value.language }
-                      )
-                    }
-                  >
-                    <SelectTrigger aria-label={`${title} template`}><SelectValue /></SelectTrigger>
-                    <SelectContent className="max-h-72">
-                      <SelectItem value={NONE}>No template</SelectItem>
-                      {value.template && !options.some((t) => t.name === value.template) && <SelectItem value={value.template}>{value.template}</SelectItem>}
-                      {options.map((t) => <SelectItem key={t.name} value={t.name}>{t.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  {status.campaigns ? (
+                    <Input
+                      aria-label={`${title} campaign name`}
+                      placeholder="Campaign name"
+                      value={value.template}
+                      onChange={(e) => setReminder(type, { template: e.target.value, ...(e.target.value.trim() ? {} : { auto: false }) })}
+                    />
+                  ) : (
+                    <Select
+                      value={value.template || NONE}
+                      onValueChange={(name) =>
+                        setReminder(
+                          type,
+                          name === NONE
+                            ? { template: '', auto: false }
+                            : { template: name, language: templates.find((t) => t.name === name)?.language ?? value.language }
+                        )
+                      }
+                    >
+                      <SelectTrigger aria-label={`${title} template`}><SelectValue /></SelectTrigger>
+                      <SelectContent className="max-h-72">
+                        <SelectItem value={NONE}>No template</SelectItem>
+                        {value.template && !options.some((t) => t.name === value.template) && <SelectItem value={value.template}>{value.template}</SelectItem>}
+                        {options.map((t) => <SelectItem key={t.name} value={t.name}>{t.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
                   <div className="flex items-center gap-2">
                     <Switch id={`auto-${type}`} checked={value.auto} disabled={!value.template} onCheckedChange={(auto) => setReminder(type, { auto })} />
                     <Label htmlFor={`auto-${type}`}>Send automatically</Label>

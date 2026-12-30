@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { Client } from "../models/client.models.js";
 import { WhatsappConversation, WhatsappMessage } from "../models/whatsapp.models.js";
-import { getMedia, isConnected, isSignatureValid, listTemplates, parseWebhook } from "../services/aisensy.service.js";
+import { canSendReminders, getMedia, isConnected, isSignatureValid, listTemplates, parseWebhook, usesCampaigns } from "../services/aisensy.service.js";
 import { applyStatus, canSendText, getConversation, getSettings, receiveMessage, sendMessage } from "../services/whatsapp.service.js";
 import { dueReminders, sendReminder } from "../services/whatsappReminders.service.js";
 import { ApiError } from "../utils/api-error.js";
@@ -47,6 +47,7 @@ export const listConversations = asyncHandler(async (req, res) => {
     const clientOf = new Map(clients.map((c) => [c.leadId, c]));
     return res.status(200).json(new ApiResponse(200, {
         connected: isConnected(),
+        campaigns: usesCampaigns(),
         conversations: conversations.filter((c) => canSee(req.user, clientOf.get(c.leadId))).map((c) => present(c, clientOf.get(c.leadId)))
     }, "Conversations retrieved"));
 });
@@ -132,6 +133,7 @@ export const readSettings = asyncHandler(async (_req, res) =>
     res.status(200).json(new ApiResponse(200, {
         settings: await getSettings(),
         connected: isConnected(),
+        campaigns: usesCampaigns(),
         webhookReady: Boolean(process.env.AISENSY_WEBHOOK_SECRET),
         aiReady: Boolean(process.env.ANTHROPIC_API_KEY)
     }, "Settings retrieved"))
@@ -149,7 +151,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
         const next = reminders[type];
         if (!next) continue;
         const template = String(next.template || "").trim();
-        if (next.auto && !template) throw new ApiError(400, "Choose a template before sending reminders automatically");
+        if (next.auto && !template) throw new ApiError(400, usesCampaigns() ? "Add the campaign name before sending reminders automatically" : "Choose a template before sending reminders automatically");
         settings.set(`reminders.${type}`, { template, language: String(next.language || "en"), auto: next.auto === true });
     }
     await settings.save();
@@ -167,7 +169,7 @@ const remindersFor = async (user) => {
 export const listReminders = asyncHandler(async (req, res) => {
     const [rows, settings] = await Promise.all([remindersFor(req.user), getSettings()]);
     return res.status(200).json(new ApiResponse(200, {
-        reminders: rows.map((r) => ({ ...r, canSend: isConnected() && Boolean(r.phone) && Boolean(settings.reminders[r.type]?.template) }))
+        reminders: rows.map((r) => ({ ...r, canSend: canSendReminders() && Boolean(r.phone) && Boolean(settings.reminders[r.type]?.template) }))
     }, "Reminders retrieved"));
 });
 
@@ -185,8 +187,8 @@ export const actOnReminder = asyncHandler(async (req, res) => {
             });
         } else {
             const settings = await getSettings();
-            if (!isConnected()) throw new ApiError(503, "WhatsApp is not connected yet");
-            if (!settings.reminders[row.type].template) throw new ApiError(400, "Choose a template for this reminder in Setup first");
+            if (!canSendReminders()) throw new ApiError(503, "WhatsApp is not connected yet");
+            if (!settings.reminders[row.type].template) throw new ApiError(400, usesCampaigns() ? "Add the campaign name for this reminder in Setup first" : "Choose a template for this reminder in Setup first");
             const message = await sendReminder(row, settings, req.user.name);
             if (message.status === "failed") throw new ApiError(502, message.error);
         }

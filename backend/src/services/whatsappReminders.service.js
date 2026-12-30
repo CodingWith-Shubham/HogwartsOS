@@ -5,7 +5,7 @@ import { Shoot } from "../models/shoot.models.js";
 import { WhatsappMessage } from "../models/whatsapp.models.js";
 import { addDays, dayOf, today } from "../utils/dates.js";
 import { isVerifiedPayment } from "../utils/payments.js";
-import { normalizePhone, isConnected } from "./aisensy.service.js";
+import { canSendReminders, normalizePhone } from "./aisensy.service.js";
 import { getConversation, getSettings, sendMessage } from "./whatsapp.service.js";
 
 const WAIT_DAYS = 2;
@@ -71,7 +71,7 @@ export const sendReminder = async (row, settings, senderName = "Automatic") => {
     return sendMessage({
         conversation,
         text: row.text,
-        template: { name: template, language, params: row.params },
+        template: { name: template, language, params: row.params, userName: row.name },
         sender: "reminder",
         senderName,
         reminderKey: row.key
@@ -81,7 +81,7 @@ export const sendReminder = async (row, settings, senderName = "Automatic") => {
 export const runAutomaticReminders = async (now = new Date()) => {
     // Only during the day in India.
     const hour = new Date(now.getTime() + 5.5 * 60 * 60 * 1000).getUTCHours();
-    if (!isConnected() || hour < 10 || hour >= 19) return 0;
+    if (!canSendReminders() || hour < 10 || hour >= 19) return 0;
     const settings = await getSettings();
     const on = (type) => settings.reminders[type]?.auto && settings.reminders[type]?.template;
     if (!["shoot", "payment", "draft"].some(on)) return 0;

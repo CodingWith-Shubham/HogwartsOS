@@ -6,13 +6,16 @@ const BASE = process.env.AISENSY_API_BASE || "https://apis.aisensy.com/project-a
 
 export const isConnected = () => Boolean(process.env.AISENSY_PROJECT_ID && process.env.AISENSY_API_PASSWORD);
 
-const call = async (path, options = {}) => {
-    if (!isConnected()) throw new ApiError(503, "WhatsApp is not connected yet");
+/** The BASIC plan has no Project API. Its campaign key can send templates, but nothing comes back. */
+export const usesCampaigns = () => !isConnected() && Boolean(process.env.AISENSY_CAMPAIGN_KEY);
+export const canSendReminders = () => isConnected() || usesCampaigns();
+
+const request = async (url, { headers, ...options }) => {
     let res;
     try {
-        res = await fetch(`${BASE}/${process.env.AISENSY_PROJECT_ID}/${path}`, {
+        res = await fetch(url, {
             ...options,
-            headers: { Accept: "application/json", "Content-Type": "application/json", "X-AiSensy-Project-API-Pwd": process.env.AISENSY_API_PASSWORD },
+            headers: { Accept: "application/json", "Content-Type": "application/json", ...headers },
             signal: AbortSignal.timeout(20_000)
         });
     } catch {
@@ -25,6 +28,25 @@ const call = async (path, options = {}) => {
     return res;
 };
 
+const call = async (path, options = {}) => {
+    if (!isConnected()) throw new ApiError(503, "WhatsApp is not connected yet");
+    return request(`${BASE}/${process.env.AISENSY_PROJECT_ID}/${path}`, { ...options, headers: { "X-AiSensy-Project-API-Pwd": process.env.AISENSY_API_PASSWORD } });
+};
+
+/** https://aisensy.com/tutorials/api-reference-docs */
+const sendCampaign = async (phone, { name, userName, params }) => {
+    const res = await request(process.env.AISENSY_CAMPAIGN_URL || "https://backend.aisensy.com/campaign/t1/api/v2", {
+        method: "POST",
+        body: JSON.stringify({
+            apiKey: process.env.AISENSY_CAMPAIGN_KEY, campaignName: name, destination: `+${phone}`,
+            userName: userName || phone, source: "CRM", templateParams: params.map(String)
+        })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (String(data.success) === "false") throw new ApiError(502, String(data.message || data.errorMessage || "AiSensy refused the reminder"));
+    return data.submitted_message_id || "";
+};
+
 const send = async (body) => {
     const res = await call("messages", { method: "POST", body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
@@ -34,9 +56,9 @@ const send = async (body) => {
 /** Free text. WhatsApp only allows it within 24 hours of the client's last message. */
 export const sendText = (phone, text) => send({ to: phone, type: "text", recipient_type: "individual", text: { body: text } });
 
-/** An approved template. Allowed at any time. */
-export const sendTemplate = (phone, { name, language = "en", params = [] }) =>
-    send({
+/** An approved template. Allowed at any time. With a campaign key, `name` is the API campaign's name. */
+export const sendTemplate = (phone, { name, language = "en", params = [], userName = "" }) =>
+    usesCampaigns() ? sendCampaign(phone, { name, userName, params }) : send({
         to: phone,
         type: "template",
         recipient_type: "individual",

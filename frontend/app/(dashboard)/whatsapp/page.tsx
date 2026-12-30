@@ -16,14 +16,16 @@ export default function WhatsappPage() {
   const [tab, setTab] = useState('inbox');
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [connected, setConnected] = useState(true);
+  const [campaigns, setCampaigns] = useState(false);
   const [failed, setFailed] = useState('');
   const canSetUp = ['manager', 'admin', 'super_admin'].includes(user?.role ?? '');
 
   const load = useCallback(async () => {
     try {
-      const data = await whatsapp<{ connected: boolean; conversations: Conversation[] }>('conversations');
+      const data = await whatsapp<{ connected: boolean; campaigns?: boolean; conversations: Conversation[] }>('conversations');
       setConversations(data.conversations);
       setConnected(data.connected);
+      setCampaigns(Boolean(data.campaigns));
       setFailed('');
     } catch (error) {
       setFailed(errorText(error) ?? 'The server did not respond');
@@ -43,9 +45,11 @@ export default function WhatsappPage() {
       <PageHeader title="WhatsApp" description="Messages with clients and new enquiries" />
       {!connected && (
         <Card className="mb-5 p-4">
-          <p className="font-medium">WhatsApp is not connected yet</p>
+          <p className="font-medium">{campaigns ? 'Only reminders are connected' : 'WhatsApp is not connected yet'}</p>
           <p className="text-muted-foreground">
-            Until the AiSensy details are added on the server, “Open in WhatsApp” still lets you write to clients yourself.
+            {campaigns
+              ? 'Read and answer client messages in AiSensy’s Live Chat. They do not appear here on the BASIC plan.'
+              : 'Until the AiSensy details are added on the server, “Open in WhatsApp” still lets you write to clients yourself.'}
           </p>
         </Card>
       )}

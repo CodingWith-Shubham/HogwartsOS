@@ -233,16 +233,10 @@ export default function ManagerPage() {
     ];
   }, [users]);
 
-  const marketingMembers = useMemo(() => {
-    const list = users.filter((u) => u.role === 'marketing' && u.isActive !== false);
-    return list.map(u => ({ name: u.name, email: u.email }));
-  }, [users]);
-
   const [loading, setLoading] = useState(true);
   const [shoots, setShoots] = useState<Shoot[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [editing, setEditing] = useState<EditingProject[]>([]);
-  const [marketingTasks, setMarketingTasks] = useState<any[]>([]);
   const [editorWorkload, setEditorWorkload] = useState<EditorWorkload[]>([]);
   const [assignShoot, setAssignShoot] = useState<Shoot | null>(null);
   const [assigningEditor, setAssigningEditor] = useState(false);
@@ -250,7 +244,6 @@ export default function ManagerPage() {
   const [approvingExtraId, setApprovingExtraId] = useState<string | null>(null);
   const [feedbackTask, setFeedbackTask] = useState<any | null>(null);
   const [feedbackText, setFeedbackText] = useState('');
-  const [confirmMarketingAssign, setConfirmMarketingAssign] = useState<{taskId: string, assigneeName: string} | null>(null);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [extraCosts, setExtraCosts] = useState<Record<string, string>>({});
   const [extraFeedback, setExtraFeedback] = useState<Record<string, string>>({});
@@ -284,20 +277,18 @@ export default function ManagerPage() {
 
     async function fetchDashboardData() {
       try {
-        const [shootResponse, editingResponse, leadResponse, revenueResponse, marketingResponse, upsellResponse] = await Promise.all([
+        const [shootResponse, editingResponse, leadResponse, revenueResponse, upsellResponse] = await Promise.all([
           fetch('/api/shoots?managerView=true', { cache: 'no-store' }),
           fetch('/api/editing?managerView=true', { cache: 'no-store' }),
           fetch('/api/clients?managerView=true', { cache: 'no-store' }),
           fetch('/api/dashboard/revenue', { cache: 'no-store' }),
-          fetch('/api/marketing?status=Unassigned', { cache: 'no-store' }),
           fetch('/api/upsell-crosssell', { cache: 'no-store' }),
         ]);
-        const [shootData, editingData, leadData, revenueData, marketingData, upsellData] = await Promise.all([
+        const [shootData, editingData, leadData, revenueData, upsellData] = await Promise.all([
           shootResponse.json(),
           editingResponse.json(),
           leadResponse.json(),
           revenueResponse.ok ? revenueResponse.json() : Promise.resolve(null),
-          marketingResponse.ok ? marketingResponse.json() : Promise.resolve(null),
           upsellResponse.ok ? upsellResponse.json() : Promise.resolve(null),
         ]);
         if (!mounted) return;
@@ -332,9 +323,6 @@ export default function ManagerPage() {
         if (leadResponse.ok) setLeads(leadData.leads ?? []);
         if (revenueData && revenueData.data && revenueData.data.metrics) {
           setRevisionRevenue(revenueData.data.metrics.revisionAddonRevenue ?? 0);
-        }
-        if (marketingData && marketingData.data && marketingData.data.tasks) {
-          setMarketingTasks(marketingData.data.tasks);
         }
         if (upsellData && upsellData.data && upsellData.data.entries) {
           setUpsellEntries(upsellData.data.entries);
@@ -448,34 +436,6 @@ export default function ManagerPage() {
       return [...mappedProjects, ...mappedTasks];
     }
     return null;
-  };
-
-  const refreshMarketing = async () => {
-    const response = await authFetch('/api/marketing?status=Unassigned', { cache: 'no-store' });
-    const data = await response.json();
-    if (response.ok && data.data && data.data.tasks) {
-      setMarketingTasks(data.data.tasks);
-    }
-  };
-
-  const handleAssignMarketing = async (taskId: string, assigneeName: string) => {
-    const member = marketingMembers.find((item) => item.name === assigneeName);
-    if (!member) return;
-    
-    try {
-      const response = await authFetch(`/api/marketing/${taskId}/assign`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignedToName: member.name, assignedToEmail: member.email }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to assign task');
-      toast.success('Marketing task assigned');
-      await refreshMarketing();
-    } catch (error) {
-      console.error(error);
-      toast.error(error instanceof Error ? error.message : 'Failed to assign marketing task');
-    }
   };
 
   const openAssignShoot = (shoot: Shoot) => {
@@ -914,7 +874,6 @@ export default function ManagerPage() {
               { value: 'revision_approval', label: 'Extra revisions', count: extraRevisionNeeded.length },
               { value: 'extra_equipment', label: 'Extra equipment', count: addonsWaiting },
               { value: 'completed', label: 'Deliver', count: finishedEdits.length + spaceOnlyCompleted.length },
-              { value: 'assign_marketing', label: 'Marketing', count: marketingTasks.length },
               { value: 'editor_workload', label: 'Workload' },
             ].map((t) => (
               <TabsTrigger key={t.value} value={t.value} className="shrink-0">
@@ -979,44 +938,6 @@ export default function ManagerPage() {
         </CardContent>
       </Card>
       {renderPagination(footageReadyPage, setFootageReadyPage, footageReady.length)}
-    </TabsContent>
-
-    <TabsContent value="assign_marketing" className="mt-0">
-      <Card className="mb-6">
-        <CardContent className="divide-y p-0">
-          {marketingTasks.length === 0 ? (
-            <p className="text-sm text-muted-foreground px-5 py-8 text-center">
-              No marketing tasks waiting for assignment.
-            </p>
-          ) : (
-            marketingTasks.map((task) => (
-              <div
-                key={task.taskId}
-                className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{task.clientName || 'Untitled client'}</p>
-                  
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Select onValueChange={(val) => setConfirmMarketingAssign({ taskId: task.taskId, assigneeName: val })}>
-                    <SelectTrigger className="w-[180px] h-8 text-xs">
-                      <SelectValue placeholder="Assign team member" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {marketingMembers.map((member) => (
-                        <SelectItem key={member.name} value={member.name}>
-                          {member.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            ))
-          )}
-        </CardContent>
-      </Card>
     </TabsContent>
 
     <TabsContent value="task_board" className="mt-0">
@@ -1553,32 +1474,6 @@ export default function ManagerPage() {
           </form>
         </DialogContent>
       </Dialog>
-
-
-
-      {/* Confirm Marketing Assignment */}
-      <Dialog open={!!confirmMarketingAssign} onOpenChange={(open) => !open && setConfirmMarketingAssign(null)}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Assign this task?</DialogTitle>
-            <DialogDescription>
-              {confirmMarketingAssign?.assigneeName} will get this marketing task.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmMarketingAssign(null)}>Cancel</Button>
-            <Button onClick={() => {
-              if (confirmMarketingAssign) {
-                handleAssignMarketing(confirmMarketingAssign.taskId, confirmMarketingAssign.assigneeName);
-                setConfirmMarketingAssign(null);
-              }
-            }}>
-              Assign
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
     </div>
   );
 }

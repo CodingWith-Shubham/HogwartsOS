@@ -12,7 +12,9 @@ Object.assign(process.env, {
     MONGO_URI: "", ACCESS_TOKEN_SECRET: "test", N8N_SECRET: "n8n-test", EMAIL_USER: "", EMAIL_PASS: "",
     VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_KEY: vapid.privateKey,
     AISENSY_PROJECT_ID: "p1", AISENSY_API_PASSWORD: "pwd", AISENSY_WEBHOOK_SECRET: "shh",
-    AISENSY_API_BASE: "https://aisensy.test", ANTHROPIC_API_KEY: "test"
+    AISENSY_API_BASE: "https://aisensy.test", ANTHROPIC_API_KEY: "test",
+    // Set, so a real key in .env is never picked up.
+    AISENSY_CAMPAIGN_KEY: "", AISENSY_CAMPAIGN_URL: ""
 });
 
 // Every call that leaves this machine lands here.
@@ -277,6 +279,50 @@ const tests = {
             delete process.env.AISENSY_CAMPAIGN_KEY;
             Object.assign(process.env, { AISENSY_PROJECT_ID: saved.id, AISENSY_API_PASSWORD: saved.pwd });
         }
+    },
+    "staff can remind any client and change the details first": async () => {
+        const day = today();
+        await Client.create({ leadId: "L20", name: "Tara", phoneNumber: "9000000020", assignedTo: "Mira", cost: 50000, date: "01/01/2026" });
+        await Shoot.collection.insertOne({ shootId: "S-today", leadId: "L20", clientName: "Tara", shootDate: day, shootStartTime: "16:00", bookingStatus: "confirmed" });
+        await Payment.collection.insertOne({ paymentId: "P20", leadId: "L20", amount: 20000, paymentStatus: "Link Sent", paymentLinkSentAt: `${addDays(day, -3)}T10:00:00Z` });
+        await api(manager, "whatsapp/settings", "PUT", { reminders: {
+            shoot: { template: "crm_shoot", auto: true }, payment: { template: "crm_payment", auto: false }, draft: { template: "", auto: false }
+        } });
+        const remind = (type, fields, leadId = "L20", token = manager) => api(token, "whatsapp/reminders/client", "POST", { leadId, type, fields });
+        const mine = async () => (await dueReminders()).filter((r) => r.leadId === "L20").map((r) => r.key).sort();
+        const lastParams = () => outbox.at(-1).template.components[0].parameters.map((p) => p.text);
+
+        // Today's shoot is listed for staff, and the timer leaves it alone.
+        assert.deepEqual(await mine(), ["payment:P20", `shoot:S-today:${day}`]);
+        await runAutomaticReminders(new Date(`${day}T06:30:00Z`));
+        assert.equal((await mine()).length, 2);
+
+        const before = outbox.length;
+        const bad = [
+            ["payment", { name: "Tara", amount: 0 }], ["payment", { name: "Tara", amount: "abc" }], ["payment", { name: " ", amount: 5 }],
+            ["shoot", { name: "Tara", date: "2027-02-31", time: "10:00" }], ["shoot", { name: "Tara", date: "2027-13-01", time: "10:00" }], ["shoot", { name: "Tara", date: day, time: "" }],
+            ["draft", { name: "Tara", work: "" }], ["toString", { name: "Tara" }], ["draft", { name: "Tara", work: "Reel" }]
+        ];
+        for (const [type, fields] of bad) assert.equal((await remind(type, fields)).status, 400, `${type} ${JSON.stringify(fields)}`);
+        assert.equal((await remind("payment", { name: "Tara", amount: 5 }, "nobody")).status, 404);
+        assert.equal((await remind("payment", { name: "Tara", amount: 5 }, "L20", sales)).status, 403);
+        assert.equal(outbox.length, before);
+
+        // An edited amount goes out as typed, and replaces the listed reminder.
+        assert.equal((await remind("payment", { name: "Tara\nK", amount: 45000 })).status, 200);
+        assert.deepEqual(lastParams(), ["Tara K", "₹45,000"]);
+        assert.deepEqual(await mine(), [`shoot:S-today:${day}`]);
+        assert.equal((await remind("payment", { name: "Tara K", amount: 45000 })).status, 409);
+        assert.equal((await remind("payment", { name: "Tara K", amount: 40000 })).status, 200);
+        assert.equal((await Payment.findOne({ paymentId: "P20" })).amount, 20000);
+
+        // A listed reminder can be edited too, and still goes out once.
+        const edited = { key: `shoot:S-today:${day}`, fields: { name: "Tara", date: "2027-02-01", time: "5 PM" } };
+        assert.equal((await api(manager, "whatsapp/reminders", "POST", edited)).status, 200);
+        assert.deepEqual(lastParams(), ["Tara", "1 February 2027", "5 PM"]);
+        assert.equal((await api(manager, "whatsapp/reminders", "POST", edited)).status, 404);
+        const { data } = await api(manager, "whatsapp/reminders");
+        assert.deepEqual(data.ready, { shoot: true, payment: true, draft: false });
     },
     "payment needs proof before a person can verify it": async () => {
         await Payment.create({ paymentId: "P9", leadId: "L1", amount: 100, paymentStatus: "Pending" });

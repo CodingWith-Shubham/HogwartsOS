@@ -1,26 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { errorText, showPhone, waLink, whatsapp, type Reminder, type ReminderType } from '@/lib/whatsapp';
+import { SendReminderDialog } from '@/components/whatsapp/SendReminderDialog';
+import { errorText, showPhone, waLink, whatsapp, type Reminder, type ReminderList, type ReminderType } from '@/lib/whatsapp';
 
 const TITLES: Record<ReminderType, string> = {
-  shoot: 'Shoots tomorrow',
-  payment: 'Payments still due',
+  shoot: 'Shoots today and tomorrow',
+  payment: 'Unpaid payment links',
   draft: 'Drafts waiting for feedback',
 };
 
 export function WhatsappReminders() {
-  const [reminders, setReminders] = useState<Reminder[] | null>(null);
+  const [list, setList] = useState<ReminderList | null>(null);
+  const [open, setOpen] = useState<Reminder | 'new' | null>(null);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
     try {
-      setReminders((await whatsapp<{ reminders: Reminder[] }>('reminders')).reminders);
+      setList(await whatsapp<ReminderList>('reminders'));
       setProblem('');
     } catch (error) {
       setProblem(errorText(error) ?? 'The server did not respond');
@@ -43,7 +45,7 @@ export function WhatsappReminders() {
     }
   };
 
-  if (problem && !reminders) {
+  if (problem && !list) {
     return (
       <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
         <p>Reminders could not load: {problem}</p>
@@ -51,11 +53,18 @@ export function WhatsappReminders() {
       </Card>
     );
   }
-  if (!reminders) return <Card className="h-48 animate-pulse" />;
-  if (reminders.length === 0) return <Card className="p-8 text-center text-muted-foreground">No reminders to send right now</Card>;
+  if (!list) return <Card className="h-48 animate-pulse" />;
+  const { reminders } = list;
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-prose text-[13px] text-muted-foreground">
+          Listed here: shoots today and tomorrow, and payment links and drafts with no answer for 2 to 30 days. You can remind any other client yourself.
+        </p>
+        <Button onClick={() => setOpen('new')}><Plus className="mr-1.5 h-4 w-4" />Send a reminder</Button>
+      </div>
+      {reminders.length === 0 && <Card className="p-8 text-center text-muted-foreground">Nothing is due right now</Card>}
       {(Object.keys(TITLES) as ReminderType[]).map((type) => {
         const rows = reminders.filter((r) => r.type === type);
         if (rows.length === 0) return null;
@@ -78,6 +87,7 @@ export function WhatsappReminders() {
                   {r.phone && (
                     <div className="flex flex-wrap gap-2">
                       {r.canSend && <Button size="sm" disabled={busy === r.key} onClick={() => void act(r, false)}>Send</Button>}
+                      <Button size="sm" variant="outline" disabled={busy === r.key} onClick={() => setOpen(r)}>Edit</Button>
                       <Button size="sm" variant="outline" asChild>
                         <a href={waLink(r.phone, r.text)} target="_blank" rel="noreferrer">
                           Open in WhatsApp <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
@@ -92,6 +102,17 @@ export function WhatsappReminders() {
           </section>
         );
       })}
+      {open && (
+        <SendReminderDialog
+          list={list}
+          reminder={open === 'new' ? null : open}
+          onClose={() => setOpen(null)}
+          onSent={() => {
+            setOpen(null);
+            void load();
+          }}
+        />
+      )}
     </div>
   );
 }

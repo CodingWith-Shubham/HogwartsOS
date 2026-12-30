@@ -38,8 +38,20 @@ export interface Template {
 
 export type ReminderType = 'shoot' | 'payment' | 'draft';
 
+/** The blanks of a reminder. The wording around them is fixed by WhatsApp's approval. */
+export interface ReminderFields {
+  name: string;
+  /** YYYY-MM-DD */
+  date?: string;
+  time?: string;
+  amount?: number | string;
+  work?: string;
+}
+
 export interface Reminder {
   key: string;
+  leadId: string;
+  fields: ReminderFields;
   type: ReminderType;
   phone: string;
   name: string;
@@ -47,6 +59,29 @@ export interface Reminder {
   error: string;
   canSend: boolean;
 }
+
+export interface ReminderList {
+  reminders: Reminder[];
+  /** Whether each kind can be sent from the CRM. */
+  ready: Record<ReminderType, boolean>;
+  wording: Record<ReminderType, string>;
+}
+
+const longDay = (day: string) => {
+  const date = new Date(`${day}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+};
+
+/** What each blank will say, in order. '' while it is not filled in. Twin of compose() in the backend. */
+export const reminderBlanks = (type: ReminderType, fields: ReminderFields): string[] => {
+  const amount = Number(fields.amount);
+  const rest: Record<ReminderType, string[]> = {
+    shoot: [fields.date ? longDay(fields.date) : '', fields.time ?? ''],
+    payment: [amount > 0 ? `₹${amount.toLocaleString('en-IN')}` : ''],
+    draft: [fields.work ?? ''],
+  };
+  return [fields.name, ...rest[type]].map((v) => v.replace(/\s+/g, ' ').trim());
+};
 
 export interface WhatsappSettings {
   aiEnabled: boolean;

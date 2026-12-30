@@ -1,7 +1,7 @@
 import { Router } from "express";
 import {
     actOnReminder, getMessages, linkClient, listConversations, listReminders, markRead, media,
-    readSettings, reply, takeOver, templates, updateSettings, webhook
+    readSettings, remindClient, reply, takeOver, templates, updateSettings, webhook
 } from "../controllers/whatsapp.controllers.js";
 import { requireRole, verifyJWT } from "../middlewares/auth.middlewares.js";
 
@@ -21,6 +21,7 @@ router.get("/media/:id", media);
 router.get("/templates", templates);
 router.get("/reminders", listReminders);
 router.post("/reminders", actOnReminder);
+router.post("/reminders/client", remindClient);
 router.get("/settings", readSettings);
 router.put("/settings", requireRole("manager", "admin", "super_admin"), updateSettings);
 

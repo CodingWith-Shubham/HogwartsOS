@@ -1,9 +1,9 @@
 import mongoose from "mongoose";
 import { Client } from "../models/client.models.js";
 import { WhatsappConversation, WhatsappMessage } from "../models/whatsapp.models.js";
-import { canSendReminders, getMedia, isConnected, isSignatureValid, listTemplates, parseWebhook, usesCampaigns } from "../services/aisensy.service.js";
+import { canSendReminders, getMedia, isConnected, isSignatureValid, listTemplates, normalizePhone, parseWebhook, usesCampaigns } from "../services/aisensy.service.js";
 import { applyStatus, canSendText, getConversation, getSettings, receiveMessage, sendMessage } from "../services/whatsapp.service.js";
-import { dueReminders, sendReminder } from "../services/whatsappReminders.service.js";
+import { composeEdited, dueReminders, sendReminder, WORDING } from "../services/whatsappReminders.service.js";
 import { ApiError } from "../utils/api-error.js";
 import { ApiResponse } from "../utils/api-response.js";
 import { asyncHandler } from "../utils/async-handler.js";
@@ -168,33 +168,72 @@ const remindersFor = async (user) => {
 
 export const listReminders = asyncHandler(async (req, res) => {
     const [rows, settings] = await Promise.all([remindersFor(req.user), getSettings()]);
+    const ready = Object.fromEntries(Object.keys(WORDING).map((type) => [type, canSendReminders() && Boolean(settings.reminders[type]?.template)]));
     return res.status(200).json(new ApiResponse(200, {
-        reminders: rows.map((r) => ({ ...r, canSend: canSendReminders() && Boolean(r.phone) && Boolean(settings.reminders[r.type]?.template) }))
+        reminders: rows.map((r) => ({ ...r, canSend: ready[r.type] && Boolean(r.phone) })),
+        ready,
+        wording: WORDING
     }, "Reminders retrieved"));
 });
 
-/** Body: { key, manual }. `manual` records one sent from a phone instead. */
-export const actOnReminder = asyncHandler(async (req, res) => {
-    const row = (await remindersFor(req.user)).find((r) => r.key === req.body.key);
-    if (!row) throw new ApiError(404, "This reminder was already sent or is no longer due");
-    if (!row.phone) throw new ApiError(400, "This client has no phone number");
+const deliver = async (row, user) => {
+    const settings = await getSettings();
+    if (!canSendReminders()) throw new ApiError(503, "WhatsApp is not connected yet");
+    if (!settings.reminders[row.type].template) throw new ApiError(400, usesCampaigns() ? "Add the campaign name for this reminder in Setup first" : "Choose a template for this reminder in Setup first");
     try {
-        if (req.body.manual) {
-            const conversation = await getConversation(row.phone, row.name);
-            await WhatsappMessage.create({
-                conversationId: conversation._id, direction: "out", sender: "staff", senderName: req.user.name,
-                text: row.text, status: "manual", reminderKey: row.key
-            });
-        } else {
-            const settings = await getSettings();
-            if (!canSendReminders()) throw new ApiError(503, "WhatsApp is not connected yet");
-            if (!settings.reminders[row.type].template) throw new ApiError(400, usesCampaigns() ? "Add the campaign name for this reminder in Setup first" : "Choose a template for this reminder in Setup first");
-            const message = await sendReminder(row, settings, req.user.name);
-            if (message.status === "failed") throw new ApiError(502, message.error);
-        }
+        const message = await sendReminder(row, settings, user.name);
+        if (message.status === "failed") throw new ApiError(502, message.error);
     } catch (error) {
         if (error?.code === 11000) throw new ApiError(409, "A colleague just sent this reminder");
         throw error;
     }
+};
+
+/** Body: { key, manual, fields }. `manual` records one sent from a phone instead. `fields` are details changed by staff. */
+export const actOnReminder = asyncHandler(async (req, res) => {
+    const { key, manual, fields } = req.body;
+    const due = (await remindersFor(req.user)).find((r) => r.key === key);
+    if (!due) throw new ApiError(404, "This reminder was already sent or is no longer due");
+    if (!due.phone) throw new ApiError(400, "This client has no phone number");
+    const row = fields ? { ...due, ...composeEdited(due.type, fields) } : due;
+    if (!manual) {
+        await deliver(row, req.user);
+        return res.status(200).json(new ApiResponse(200, {}, "Done"));
+    }
+    try {
+        const conversation = await getConversation(row.phone, row.name);
+        await WhatsappMessage.create({
+            conversationId: conversation._id, direction: "out", sender: "staff", senderName: req.user.name,
+            text: row.text, status: "manual", reminderKey: row.key
+        });
+    } catch (error) {
+        if (error?.code === 11000) throw new ApiError(409, "A colleague just sent this reminder");
+        throw error;
+    }
+    return res.status(200).json(new ApiResponse(200, {}, "Done"));
+});
+
+const REPEAT_MS = 10 * 60 * 1000;
+
+/** A reminder to any client, due or not. Body: { leadId, type, fields }. */
+export const remindClient = asyncHandler(async (req, res) => {
+    const { type, fields } = req.body;
+    const client = await Client.findOne({ leadId: String(req.body.leadId || "") }).select("leadId name phoneNumber assignedTo").lean();
+    if (!client) throw new ApiError(404, "Client not found");
+    if (!canSee(req.user, client)) throw new ApiError(403, "This client belongs to a colleague");
+    const { params, text } = composeEdited(type, fields);
+    const phone = normalizePhone(client.phoneNumber);
+    if (!phone) throw new ApiError(400, "Add a phone number to this client first");
+
+    const conversation = await getConversation(phone, client.name);
+    const justSent = await WhatsappMessage.exists({
+        conversationId: conversation._id, direction: "out", text, status: { $ne: "failed" }, sentAt: { $gte: new Date(Date.now() - REPEAT_MS) }
+    });
+    if (justSent) throw new ApiError(409, "This exact reminder went out a few minutes ago");
+
+    // When it stands in for a listed one, that one leaves the list and is not sent again by the timer.
+    const due = (await dueReminders()).filter((r) => r.leadId === client.leadId && r.type === type);
+    const listed = due.find((r) => r.params[1] === params[1]) || (type === "payment" ? due[0] : undefined);
+    await deliver({ type, phone, name: client.name, params, text, key: listed?.key }, req.user);
     return res.status(200).json(new ApiResponse(200, {}, "Done"));
 });

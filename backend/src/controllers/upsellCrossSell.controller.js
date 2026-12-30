@@ -190,7 +190,7 @@ const getPendingEditorAssignment = asyncHandler(async (req, res) => {
 
     const regexCondition = { $regex: /only[\s-]*editing|only[\s-]*marketing/i };
 
-    const entries = await UpsellCrossSell.find({
+    const waiting = await UpsellCrossSell.find({
         $or: [
             { editingOnly: true, status: "payment_done" },
             { 
@@ -206,6 +206,8 @@ const getPendingEditorAssignment = asyncHandler(async (req, res) => {
             { editingOnly: false, status: "shoot_done" }
         ]
     }).sort({ updatedAt: -1 });
+    // Filmed with no editing sold: there is nothing to give an editor.
+    const entries = (await withRealStatus(waiting)).filter((e) => !["deliver", "delivered"].includes(e.progress));
 
     return res.status(200).json(new ApiResponse(200, { entries }, "Pending editor assignment entries retrieved"));
 });

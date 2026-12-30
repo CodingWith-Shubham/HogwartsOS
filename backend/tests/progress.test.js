@@ -1,7 +1,7 @@
 // Checks how far a first project or repeat sale is, without a database.
 // Run: node tests/progress.test.js
 import assert from "node:assert/strict";
-import { isEditingOnlySale, isUnpaid, repeatSaleStatus, servicesOf, workState } from "../src/utils/progress.js";
+import { isEditingOnlySale, isUnpaid, needsEditor, repeatSaleStatus, servicesOf, workState } from "../src/utils/progress.js";
 
 const podcast = { serviceName: "Podcast", podcastEdit: "1", reelEdit: "1" };
 const shoot = (over) => ({ shootId: "S1", bookingStatus: "confirmed", driveLinkUploaded: true, isEditingOnly: false, deliverableSetIndex: 0, ...over });
@@ -52,6 +52,41 @@ const tests = {
         assert.deepEqual(servicesOf({ services: [], deliverableSets: [podcast, podcast] }), ["Podcast"]);
         assert.deepEqual(servicesOf({ services: ["Reel"], deliverableSets: [podcast] }), ["Reel"]);
         assert.equal(isEditingOnlySale({ services: [] }), false);
+    },
+    "only shoots sold with editing go to an editor": () => {
+        const plain = { serviceName: "Podcast", podcastEdit: "0", reelEdit: "0" };
+        const lead = (over) => ({ servicePitched: "Podcast", podcastEdit: "0", ...over });
+        assert.equal(needsEditor(shoot(), lead({ deliverableSets: [plain] })), false);
+        assert.equal(needsEditor(shoot(), lead({ deliverableSets: [podcast] })), true);
+        assert.equal(needsEditor(shoot(), lead({ serviceNotes: "Podcast, Only editing", deliverableSets: [plain] })), true);
+        assert.equal(needsEditor(shoot(), lead({ servicePitched: "Podcast, Only editing", serviceNotes: "Podcast", deliverableSets: [plain] })), false);
+        assert.equal(needsEditor(shoot(), lead({ deliverableSets: [plain, { serviceName: "Only editing", reelEdit: "2" }] })), true);
+        assert.equal(needsEditor(shoot({ isEditingOnly: true }), lead({})), true);
+        assert.equal(needsEditor(shoot({ serviceName: "Only space" }), lead({ deliverableSets: [podcast] })), false);
+        // Each shoot of one sale is judged on its own part.
+        const mixed = { deliverableSets: [podcast, { serviceName: "Solo content shoot" }] };
+        assert.equal(needsEditor(shoot(), mixed), true);
+        assert.equal(needsEditor(shoot({ deliverableSetIndex: 1 }), mixed), false);
+        assert.equal(needsEditor(shoot({ deliverableSetIndex: 101 }), mixed), false);
+        // Before proposals had parts.
+        assert.equal(needsEditor(shoot(), lead({})), false);
+        assert.equal(needsEditor(shoot(), lead({ podcastEdit: "1" })), true);
+        assert.equal(needsEditor(shoot(), undefined), true);
+    },
+    "filmed without editing waits to be sent, then is delivered": () => {
+        const sale = { deliverableSets: [{ serviceName: "Podcast" }] };
+        const state = (over) => workState({ sale, tasks: [], projects: [], ...over });
+        assert.equal(state({ shoots: [shoot()] }), "deliver");
+        assert.equal(status({ sale, shoots: [shoot()] }), "shoot_done");
+        assert.equal(state({ shoots: [shoot({ deliveredAt: "2026-12-30" })] }), "delivered");
+        // An editor was given it anyway: their work decides.
+        assert.equal(state({ shoots: [shoot()], tasks: [task()] }), "editing");
+        assert.equal(state({ shoots: [shoot()], tasks: [task(done)] }), "delivered");
+        // The edited part is finished, the plain part is still to be sent.
+        const mixed = { deliverableSets: [{ serviceName: "Podcast", podcastEdit: "1" }, { serviceName: "Product" }] };
+        const both = [shoot(), shoot({ shootId: "S2", deliverableSetIndex: 1 })];
+        assert.equal(workState({ sale: mixed, shoots: both, tasks: [], projects: [] }), "footage");
+        assert.equal(workState({ sale: mixed, shoots: both, tasks: [task(done)], projects: [] }), "deliver");
     },
     "older edits kept as one project count": () => {
         const base = { sale: { deliverableSets: [podcast] }, shoots: [shoot()], tasks: [] };

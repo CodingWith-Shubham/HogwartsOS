@@ -36,7 +36,7 @@ const LEAD_STATUS_STAGE: Record<string, StageId> = {
 };
 
 /** What the shoots, edits and payments show. The backend works it out, since nobody updates the status by hand. */
-const PROGRESS_STAGE: Record<string, StageId> = { footage: 'edit', editing: 'edit', delivered: 'delivered' };
+const PROGRESS_STAGE: Record<string, StageId> = { footage: 'edit', editing: 'edit', deliver: 'edit', delivered: 'delivered' };
 
 export function leadStage(lead: { status?: string; proposalAccepted?: boolean; progress?: string }): StageId {
   const status = (lead.status ?? '').trim().toLowerCase();

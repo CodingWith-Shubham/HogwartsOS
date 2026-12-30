@@ -63,7 +63,7 @@ export interface Lead {
   isUpsell?: boolean;
   leadType?: 'lead' | 'upsell';
   /** How far the shoots, edits and payments really are, worked out by the backend. */
-  progress?: '' | 'unpaid' | 'footage' | 'editing' | 'delivered';
+  progress?: '' | 'unpaid' | 'footage' | 'editing' | 'deliver' | 'delivered';
   proposalSentAt: string;
   podcastDraft: string;
   podcastEdit: string;
@@ -134,6 +134,11 @@ export interface Shoot {
   dataLink: string;
   driveLinkUploaded: string | boolean;
   isEditingOnly?: string | boolean;
+  /** Set by the backend: false when no editing was sold, so the footage goes straight to the client. */
+  needsEditor?: boolean;
+  deliveryMethod?: '' | 'link' | 'drive';
+  deliveredAt?: string;
+  deliveredBy?: string;
   createdAt: string;
   testimonials: string;
   recordTime: string;

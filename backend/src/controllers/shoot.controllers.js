@@ -1,3 +1,4 @@
+import { editorNeeds, isSpaceOnlyShoot } from "../utils/progress.js";
 import { needsPricing, paidSoFar } from "../utils/extras.js";
 import { Shoot } from "../models/shoot.models.js";
 import { Client } from "../models/client.models.js";
@@ -36,37 +37,6 @@ const parseBoolean = (value, defaultValue = false) => {
 const SPACE_ONLY_SERVICE_REGEX = /only[\s-]*space/i;
 
 const isSpaceOnlyServiceName = (name) => SPACE_ONLY_SERVICE_REGEX.test(String(name || "").trim());
-
-// Detects "Only space" shoots. Fast path: the serviceName stored on the shoot.
-// Fallback for legacy shoots created before serviceName existed: resolve the
-// service from the client's (or upsell entry's) deliverable sets via
-// deliverableSetIndex. Final fallback: the empty-time-window signature —
-// space-only bookings are the only shoots stored with a date but no start/end
-// times (the backend defaults times for every other service).
-const isSpaceOnlyShoot = async (shoot, clientHint = null) => {
-    if (!shoot) return false;
-    const stored = String(shoot.serviceName || "").trim();
-    if (stored) return isSpaceOnlyServiceName(stored);
-    try {
-        let idx = Number(shoot.deliverableSetIndex ?? shoot.deliverable_set_index ?? 0);
-        if (!Number.isFinite(idx) || idx < 0) idx = 0;
-        if (idx >= 100) idx = idx % 100;
-        let sets = [];
-        if (shoot.upsellCrossSellId) {
-            const upsell = await UpsellCrossSell.findById(shoot.upsellCrossSellId).catch(() => null);
-            sets = upsell?.deliverableSets?.length ? upsell.deliverableSets : (upsell?.deliverable_sets || []);
-        } else {
-            const client = clientHint || await Client.findOne({ leadId: shoot.leadId });
-            sets = client?.deliverableSets?.length ? client.deliverableSets : (client?.deliverable_sets || []);
-        }
-        if (isSpaceOnlyServiceName(sets?.[idx]?.serviceName || sets?.[idx]?.service_name)) return true;
-    } catch {
-        // fall through to the empty-time-window heuristic below
-    }
-    // Editing-only placeholder records also have empty times but are flagged
-    // isEditingOnly and have no shootDate, so they never match.
-    return Boolean(shoot.shootDate) && !shoot.shootStartTime && !shoot.shootEndTime && shoot.isEditingOnly !== true;
-};
 
 const getShootById = asyncHandler(async (req, res) => {
   const { shootId } = req.params;
@@ -117,10 +87,14 @@ const getShoots = asyncHandler(async (req, res) => {
         shoots = shoots.filter(shoot => myLeadIds.has(shoot.leadId));
     }
 
-    const episodeLabels = await episodeLabelsBySaleId(shoots.map(s => s.upsellCrossSellId));
+    const [episodeLabels, editorNeeded] = await Promise.all([
+        episodeLabelsBySaleId(shoots.map(s => s.upsellCrossSellId)),
+        editorNeeds(shoots)
+    ]);
     const formatted = shoots.map(s => {
         const obj = s.toObject ? s.toObject() : s;
         obj.episodeLabel = episodeLabels.get(s.upsellCrossSellId) || "";
+        obj.needsEditor = editorNeeded.get(s.shootId);
         obj.id = s._id ? s._id.toString() : obj._id;
         if (obj.clientEmailId && !obj.emailId) {
             obj.emailId = obj.clientEmailId;
@@ -262,6 +236,18 @@ const updateShoot = asyncHandler(async (req, res) => {
         return res.status(200).json(new ApiResponse(200, { shoot: current }, "Extras moved to the new booking"));
     }
 
+    // Who sent the footage and when is recorded here, not taken from the request.
+    delete updates.deliveredAt;
+    delete updates.deliveredBy;
+    if (updates.deliveryMethod !== undefined) {
+        if (!["manager", "admin", "super_admin"].includes(req.user?.role)) {
+            throw new ApiError(403, "Only managers can deliver footage to a client");
+        }
+        if (!["link", "drive"].includes(updates.deliveryMethod)) throw new ApiError(400, "Choose a link or a hard disk");
+        updates.deliveredAt = new Date().toISOString();
+        updates.deliveredBy = req.user.name || "";
+    }
+
     if (Object.prototype.hasOwnProperty.call(updates, "driveLinkUploaded")) {
         updates.driveLinkUploaded = parseBoolean(updates.driveLinkUploaded);
     }
@@ -309,15 +295,14 @@ const updateShoot = asyncHandler(async (req, res) => {
             if (salesUser) notifyUserIds.push(salesUser._id);
         }
 
-        // "Only space" bookings have no editing — the footage goes straight to
-        // the manager's Completed tab, so don't ask anyone to assign an editor.
-        const spaceOnly = await isSpaceOnlyShoot(updated, clientForFootage);
+        // Without editing in the sale there is no editor to assign: it waits in Deliver.
+        const toEditor = (await editorNeeds([updated])).get(updated.shootId);
         sendPushNotification({ userIds: notifyUserIds, roles: ['manager', 'admin', 'super_admin'] }, {
             title: 'Shoot footage uploaded',
-            message: spaceOnly
-                ? `Footage for ${updated.clientName} (Only space) has been uploaded. No editing required — moved to Completed.`
-                : `Footage for ${updated.clientName} has been uploaded. Please assign an editor.`,
-            href: '/manager'
+            message: toEditor
+                ? `Footage for ${updated.clientName} has been uploaded. Please assign an editor.`
+                : `Footage for ${updated.clientName} has been uploaded. No editing was sold, so it is ready to send to the client.`,
+            href: toEditor ? '/manager' : '/manager?tab=completed'
         }).catch(console.error);
 
         // Upsell/cross-sell pipeline rollup: the drive link completes the shoot
@@ -368,7 +353,7 @@ const updateShoot = asyncHandler(async (req, res) => {
                         // non-space footage.
                         const allSpaceOnly = shootSetIndices.length > 0
                             ? shootSetIndices.every((i) => isSpaceOnlyServiceName(setName(allSets[i])))
-                            : spaceOnly;
+                            : isSpaceOnlyShoot(updated);
                         upsell.status = allSpaceOnly ? "delivered" : "shoot_done";
                         await upsell.save();
                     }

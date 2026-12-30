@@ -2,7 +2,7 @@
 
 import { authFetch } from '@/lib/auth-fetch';
 
-import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { StatCard } from '@/components/shared/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,6 +21,7 @@ import {
   Briefcase, Camera, Scissors, CheckCircle, ExternalLink, Loader2, HardDrive, Mail,
 } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { serviceLabel } from '@/components/pipeline/stageDialogShared';
 import { formatINR, formatDate } from '@/lib/formatter';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination';
@@ -36,10 +37,6 @@ import type { UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellP
 
 const EDITOR_WORKLOAD_URL = '/api/editing/workload';
 
-// "Only space" (studio rental) bookings have no editing work: once the footage
-// drive link is uploaded they skip the Assign Editor queue and land directly in
-// the Completed tab.
-const SPACE_ONLY_SERVICE_REGEX = /only[\s-]*space/i;
 const DELIVERABLE_FIELDS = [
   { key: 'podcastDraft', payloadKey: 'podcast_draft', label: 'Podcast Draft' },
   { key: 'podcastEdit', payloadKey: 'podcast_edit', label: 'Podcast Edit' },
@@ -264,6 +261,7 @@ export default function ManagerPage() {
   const [withClientPage, setWithClientPage] = useState(1);
   const [extraRevisionNeededPage, setExtraRevisionNeededPage] = useState(1);
   const [completedPage, setCompletedPage] = useState(1);
+  const [footagePage, setFootagePage] = useState(1);
   
   const [assignForm, setAssignForm] = useState({
     serviceType: '',
@@ -762,6 +760,43 @@ export default function ManagerPage() {
     }
   };
 
+  /** Footage sold without editing: the client gets it by email link or on a hard disk. */
+  const deliverFootage = async (shoot: Shoot, method: 'link' | 'drive') => {
+    const clientEmail = findClientEmail(shoot, leads);
+    if (!clientEmail) {
+      toast.error('No email address for this client', { description: 'Add it to the client first, then send.' });
+      return;
+    }
+    setDeliveringId(shoot.shootId);
+    let emailed = false;
+    try {
+      await postWebhook(method === 'link' ? '/send-final-video' : '/hard-drive-handover', {
+        edit_id: shoot.shootId,
+        shoot_id: shoot.shootId,
+        client_name: shoot.clientName,
+        client_email: clientEmail,
+        service_type: footageService(shoot),
+        editor_name: '',
+        draft_link: shoot.dataLink,
+      });
+      emailed = true;
+      const response = await authFetch('/api/shoots', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shootId: shoot.shootId, deliveryMethod: method }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error);
+      toast.success(method === 'link' ? 'Footage link emailed to the client' : 'Client told about the hard disk');
+      await refreshShoots();
+    } catch (error) {
+      toast.error(emailed ? 'The client was emailed, but the CRM could not mark it as sent' : 'The client was not emailed', {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setDeliveringId(null);
+    }
+  };
+
   const activeProjects = leads.filter(
     (lead) => lead.proposalAccepted && !['closed', 'delivered'].includes(lead.status?.trim().toLowerCase() || '')
   ).length;
@@ -771,48 +806,25 @@ export default function ManagerPage() {
     .sort((a, b) => (a.draftSentToClientAt || '').localeCompare(b.draftSentToClientAt || ''));
   const clientsPending = new Set(withClient.map((edit) => edit.leadId || edit.clientName)).size;
   const availableEditors = editorWorkload.filter((workload) => workloadLevel(workload.totalDeliverables) === 'Free').length;
-  // Detects "Only space" (studio rental) shoots. Fast path: the serviceName
-  // stored on the shoot; fallback for legacy shoots resolves the service from
-  // the lead's / upsell entry's deliverable sets via deliverableSetIndex;
-  // final fallback is the empty-time-window signature (space-only bookings are
-  // the only shoots stored with a date but no start/end times).
-  const isSpaceOnlyShoot = useCallback((shoot: Shoot) => {
-    const stored = String(shoot.serviceName || '').trim();
-    if (stored) return SPACE_ONLY_SERVICE_REGEX.test(stored);
-    let idx = Number(shoot.deliverableSetIndex ?? 0);
-    if (!Number.isFinite(idx) || idx < 0) idx = 0;
-    if (idx >= 100) idx = idx % 100;
-    const upsell = shoot.upsellCrossSellId
+  const { footageReady, footageToSend } = useMemo(() => {
+    const assigned = new Set(editing.map((edit) => edit.shootId).filter(Boolean));
+    const waiting = shoots.filter((shoot) => isTrue(shoot.driveLinkUploaded) && !assigned.has(shoot.shootId));
+    return {
+      footageReady: waiting.filter((shoot) => shoot.needsEditor !== false),
+      // No editing sold. Not sent yet comes first.
+      footageToSend: waiting
+        .filter((shoot) => shoot.needsEditor === false)
+        .sort((a, b) => Number(Boolean(a.deliveredAt)) - Number(Boolean(b.deliveredAt))),
+    };
+  }, [editing, shoots]);
+  const footageUnsent = footageToSend.filter((shoot) => !shoot.deliveredAt).length;
+  const footageService = (shoot: Shoot) => {
+    const sale = shoot.upsellCrossSellId
       ? upsellEntries.find((e) => e._id === shoot.upsellCrossSellId)
-      : undefined;
-    const lead = leads.find((l) => l.leadId === shoot.leadId);
-    const sets =
-      upsell?.deliverableSets || (upsell as any)?.deliverable_sets ||
-      lead?.deliverableSets || (lead as any)?.deliverable_sets || [];
-    if (SPACE_ONLY_SERVICE_REGEX.test(String(sets[idx]?.serviceName || ''))) return true;
-    // Empty-time-window signature (editing-only placeholders also have empty
-    // times but are flagged isEditingOnly and have no shootDate).
-    return !isTrue(shoot.isEditingOnly) && Boolean(shoot.shootDate) && !shoot.shootStartTime && !shoot.shootEndTime;
-  }, [leads, upsellEntries]);
-  const footageReady = useMemo(
-    () => {
-      const assignedShootIds = new Set(editing.map((edit) => edit.shootId).filter(Boolean));
-      return shoots.filter(
-        (shoot) =>
-          isTrue(shoot.driveLinkUploaded) &&
-          !assignedShootIds.has(shoot.shootId) &&
-          // "Only space" bookings need no editing — they go straight to Completed.
-          !isSpaceOnlyShoot(shoot)
-      );
-    },
-    [editing, shoots, isSpaceOnlyShoot]
-  );
-  // Space-only shoots whose footage drive link has been uploaded — these are
-  // fully done (no editing) and are listed in the Completed tab.
-  const spaceOnlyCompleted = useMemo(
-    () => shoots.filter((shoot) => isSpaceOnlyShoot(shoot) && isTrue(shoot.driveLinkUploaded)),
-    [shoots, isSpaceOnlyShoot]
-  );
+      : leads.find((l) => l.leadId === shoot.leadId);
+    const part = sale?.deliverableSets?.[(Number(shoot.deliverableSetIndex) || 0) % 100]?.serviceName;
+    return serviceLabel(shoot.serviceName || part) || 'Shoot';
+  };
   const inEditing = editing.filter((edit) => ['Editing', 'Assigned', 'In Progress', 'Correction Requested'].includes(edit.status));
   const draftReady = editing.filter((edit) => edit.status === 'Draft Ready');
   const addonsWaiting = billableAddons(shoots).filter(addonNeedsAction).length;
@@ -873,7 +885,7 @@ export default function ManagerPage() {
               { value: 'with_client', label: 'Pending with client', count: withClient.length },
               { value: 'revision_approval', label: 'Extra revisions', count: extraRevisionNeeded.length },
               { value: 'extra_equipment', label: 'Extra equipment', count: addonsWaiting },
-              { value: 'completed', label: 'Deliver', count: finishedEdits.length + spaceOnlyCompleted.length },
+              { value: 'completed', label: 'Deliver', count: finishedEdits.length + footageUnsent },
               { value: 'editor_workload', label: 'Workload' },
             ].map((t) => (
               <TabsTrigger key={t.value} value={t.value} className="shrink-0">
@@ -889,7 +901,7 @@ export default function ManagerPage() {
         <CardContent className="divide-y p-0">
           {footageReady.length === 0 ? (
             <p className="text-sm text-muted-foreground px-5 py-8 text-center">
-              No uploaded footage waiting for review.
+              No footage waiting for an editor.
             </p>
           ) : (
             footageReady.slice((footageReadyPage - 1) * 10, footageReadyPage * 10).map((shoot) => (
@@ -1160,35 +1172,50 @@ export default function ManagerPage() {
     <TabsContent value="completed" className="mt-0">
       <Card className="mb-6">
         <CardContent className="p-5">
-          {finishedEdits.length === 0 && spaceOnlyCompleted.length === 0 ? (
-            <p className="text-sm text-muted-foreground px-5 py-8 text-center">No completed tasks pending final delivery.</p>
+          {finishedEdits.length === 0 && footageToSend.length === 0 ? (
+            <p className="text-sm text-muted-foreground px-5 py-8 text-center">Nothing to deliver yet.</p>
           ) : (
             <div className="space-y-4">
-              {/* "Only space" (studio rental) bookings land here directly after
-                  the footage drive link is uploaded — no editing is involved. */}
-              {spaceOnlyCompleted.length > 0 && (
+              {footageToSend.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-[13px] text-muted-foreground">Studio-only bookings, no editing needed</p>
-                  {spaceOnlyCompleted.map((shoot) => (
-                    <div key={shoot.id} className="flex flex-col gap-3 border-t py-4 first:border-t-0 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-medium">{shoot.clientName || 'Untitled shoot'}</p>
-                          <Badge className="bg-info/15 text-info border-info/30">Studio only</Badge>
+                  <p className="text-[13px] text-muted-foreground">Footage sold without editing</p>
+                  {footageToSend.slice((footagePage - 1) * 10, footagePage * 10).map((shoot) => {
+                    const busy = deliveringId === shoot.shootId;
+                    const sent = shoot.deliveredAt
+                      ? `${shoot.deliveryMethod === 'drive' ? 'Handed over on hard disk' : 'Link sent'} ${formatDate(shoot.deliveredAt)}${shoot.deliveredBy ? ` by ${shoot.deliveredBy}` : ''}`
+                      : '';
+                    return (
+                      <div key={shoot.id} className="flex flex-col gap-3 border-t py-4 first:border-t-0 lg:flex-row lg:items-center lg:justify-between">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">{shoot.clientName || 'Untitled shoot'} - {footageService(shoot)}</p>
+                          <p className="text-[13px] text-muted-foreground">
+                            {formatDate(shoot.shootDate)}, {shoot.shootMemberName || 'No shoot member'}
+                          </p>
+                          {sent && <p className="text-[13px] text-success">{sent}</p>}
                         </div>
-                        <p className="text-[13px] text-muted-foreground">
-                          {formatDate(shoot.shootDate)}, {shoot.shootMemberName || 'No shoot member'}
-                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {shoot.dataLink ? (
+                            <Button variant="outline" size="sm" asChild>
+                              <a href={shoot.dataLink} target="_blank" rel="noreferrer">
+                                View footage <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+                              </a>
+                            </Button>
+                          ) : (
+                            <p className="self-center text-[13px] text-muted-foreground">No footage link</p>
+                          )}
+                          <Button size="sm" variant={sent ? 'outline' : 'default'} onClick={() => deliverFootage(shoot, 'link')} disabled={busy || !shoot.dataLink}>
+                            <Mail className="mr-1.5 h-3.5 w-3.5" />
+                            {shoot.deliveryMethod === 'link' ? 'Send link again' : 'Send to client'}
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => deliverFootage(shoot, 'drive')} disabled={busy}>
+                            <HardDrive className="mr-1.5 h-3.5 w-3.5" />
+                            Hand over hard disk
+                          </Button>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" size="sm" asChild disabled={!shoot.dataLink}>
-                          <a href={shoot.dataLink} target="_blank" rel="noreferrer">
-                            View footage <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
-                          </a>
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
+                  {renderPagination(footagePage, setFootagePage, footageToSend.length)}
                 </div>
               )}
               {finishedEdits.length > 0 && (

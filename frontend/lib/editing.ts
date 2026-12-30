@@ -21,7 +21,7 @@ export function findAssignedSalespersonEmail(edit: EditingProject, leads: Lead[]
   return SALES_EMAILS_BY_NAME[assignedTo.toLowerCase()] ?? fallback;
 }
 
-export function findClientEmail(edit: EditingProject, leads: Lead[]) {
+export function findClientEmail(edit: { leadId: string; emailId?: string }, leads: Lead[]) {
   const lead = leads.find((item) => item.leadId === edit.leadId);
   const leadEmail = lead?.clientEmail?.trim();
   if (leadEmail) return leadEmail;

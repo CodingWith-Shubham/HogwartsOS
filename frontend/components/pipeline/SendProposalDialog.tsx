@@ -302,6 +302,11 @@ export function SendProposalDialog({
       toast.error('Choose at least one service');
       return;
     }
+    // Editing decides whether the footage goes to an editor, so it has to say what to edit.
+    if (editingSelected && !flatSets.some(hasEdits)) {
+      toast.error('Add at least one edit, or untick Editing');
+      return;
+    }
     for (const set of flatSets) {
       const record = Number(durationInHours(set.recordTime));
       const studio = Number(durationInHours(set.studioTime));

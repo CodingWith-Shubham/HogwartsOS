@@ -1582,6 +1582,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     if (leadStage(lead) === 'payment') return lead.payment ? 'Waiting for payment' : 'No payment link sent';
     if (lead.progress === 'footage') return 'Filmed, waiting for an editor';
     if (lead.progress === 'editing') return 'With the editor';
+    if (lead.progress === 'deliver') return 'Filmed, ready to send to the client';
     if (lead.progress === 'delivered') return 'All work delivered';
     return '';
   };

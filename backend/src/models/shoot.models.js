@@ -148,6 +148,14 @@ const shootSchema = new Schema({
         type: String,
         default: ""
     },
+    // Footage given to the client without editing: "link" by email, or "drive" on a hard disk.
+    deliveryMethod: {
+        type: String,
+        enum: ["", "link", "drive"],
+        default: ""
+    },
+    deliveredAt: { type: String, default: "" },
+    deliveredBy: { type: String, default: "" },
     addonHasAddons: {
         type: String,
         default: "no"

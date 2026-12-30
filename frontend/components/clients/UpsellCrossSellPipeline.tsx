@@ -54,6 +54,8 @@ export interface UpsellCrossSellEntry {
   type: 'upsell' | 'crosssell' | 'newsale';
   services: string[];
   editingOnly: boolean;
+  /** Where the work itself is, worked out by the backend. */
+  progress?: string;
   cost: number;
   assignedTo: string;
   notes?: string;
@@ -503,6 +505,7 @@ export function UpsellCrossSellPipeline({
     if (entry.status === 'payment_sent' && paymentsFor(entry).some(isPaymentToVerify))
       return 'Screenshot received';
     if (entry.status === 'payment_done' && isEditingOnlySale(entry)) return 'No shoot, waiting for an editor';
+    if (entry.progress === 'deliver') return 'Filmed, ready to send to the client';
     return entry.editorAssigned ? `Editor: ${entry.editorAssigned}` : '';
   };
 

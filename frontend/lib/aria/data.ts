@@ -3,6 +3,8 @@
  * All arithmetic happens here, never in the model, using the same rules as the pages.
  */
 import { isClientRecord } from '../clients';
+import { extrasDueFor, isPaymentToVerify, isVerifiedPayment, saleBalance } from '../payments';
+import { isAccepted } from '../repeat-sales';
 import { leadStage, repeatSaleStage, SALE_TYPES, STAGES, type SaleType, type StageId } from '../stages';
 
 export type Value = string | number | boolean | null;
@@ -35,16 +37,10 @@ export function toDate(value: unknown): string | null {
 }
 
 const stageLabel = (id: StageId) => STAGES.filter((s) => s.id === id)[0].label;
-const isCash = (p: any) => p.paymentMode === 'Cash' || lower(p.paymentStatus) === 'cash received';
+const isCash = (p: any) => lower(p.paymentMode) === 'cash' || lower(p.paymentStatus) === 'cash received';
 
-export function paymentState(p: any): 'received' | 'awaiting_verification' | 'not_paid' {
-  const status = lower(p.paymentStatus);
-  if (isCash(p) || ['payment verified', 'payment confirmed', 'confirmed', 'payment completed'].indexOf(status) >= 0) return 'received';
-  return /screenshot|pending verification|under review/.test(status) ? 'awaiting_verification' : 'not_paid';
-}
-
-const isAddon = (p: any) => ['Addon Payment', 'Addon', 'Revision Addon'].indexOf(text(p.installmentLabel)) >= 0;
-const total = (payments: any[]) => payments.reduce((sum, p) => sum + toNumber(p.amount), 0);
+export const paymentState = (p: any): 'received' | 'awaiting_verification' | 'not_paid' =>
+  isVerifiedPayment(p) ? 'received' : isPaymentToVerify(p) ? 'awaiting_verification' : 'not_paid';
 
 export function groupBy<T>(items: T[], keyOf: (item: T) => string): Record<string, T[]> {
   const groups: Record<string, T[]> = Object.create(null);
@@ -52,15 +48,12 @@ export function groupBy<T>(items: T[], keyOf: (item: T) => string): Record<strin
   return groups;
 }
 
-export function leadRows(leads: any[], payments: any[], today: string): Row[] {
+export function leadRows(leads: any[], payments: any[], extras: any[], today: string): Row[] {
   const byLead = groupBy(payments, (p) => text(p.leadId));
+  const extrasByLead = groupBy(extras, (p) => text(p.leadId));
   return leads.map((l) => {
-    const own = (byLead[l.leadId] ?? []).filter((p) => !text(p.upsellCrossSellId));
-    const received = own.filter((p) => paymentState(p) === 'received');
     const value = toNumber(l.cost);
-    const settled = [l.status, l.payment_status, l.payment?.paymentStatus].some(
-      (s) => ['final payment completed', 'full payment completed', 'payment completed'].indexOf(lower(s)) >= 0
-    );
+    const balance = saleBalance({ payments: byLead[l.leadId] ?? [], cost: value, status: text(l.status) });
     const proposalOn = l.proposalSent === true || isTrue(l.proposalSent) ? toDate(l.proposalSentAt) : null;
     const stage = leadStage(l);
     // Clients added by hand have no first project to track.
@@ -79,22 +72,22 @@ export function leadRows(leads: any[], payments: any[], today: string): Row[] {
       added_on: toDate(l.date) ?? toDate(l.createdAt),
       proposal_sent_on: proposalOn,
       days_waiting_on_proposal: stage === 'proposal' && lower(l.status) !== 'proposal revoked' && proposalOn ? daysBetween(proposalOn, today) : null,
-      collected: total(received),
-      due: !noProject && l.proposalAccepted && value > 0 ? (settled ? 0 : Math.max(0, value - total(received.filter((p) => !isAddon(p))))) : 0,
+      collected: balance.collected + balance.extras,
+      due: (l.proposalAccepted ? balance.remaining : 0) + extrasDueFor(extrasByLead[l.leadId] ?? []),
       is_client: isClientRecord(l),
       in_leads_pipeline: !l.isExistingClient,
     };
   });
 }
 
-export function repeatSaleRows(entries: any[], payments: any[]): Row[] {
+export function repeatSaleRows(entries: any[], payments: any[], extras: any[]): Row[] {
   const bySale = groupBy(payments, (p) => text(p.upsellCrossSellId));
   return entries.map((e) => {
-    const received = (bySale[text(e._id)] ?? []).filter((p) => paymentState(p) === 'received');
+    const saleId = text(e._id);
     const value = toNumber(e.cost);
-    const paidBase = total(received.filter((p) => !isAddon(p)));
+    const balance = saleBalance({ payments: bySale[saleId] ?? [], cost: value, saleId });
     return {
-      sale_id: text(e._id),
+      sale_id: saleId,
       lead_id: text(e.clientLeadId),
       client: text(e.clientName),
       type: SALE_TYPES[e.type as SaleType]?.label ?? text(e.type),
@@ -103,8 +96,8 @@ export function repeatSaleRows(entries: any[], payments: any[]): Row[] {
       stage: stageLabel(repeatSaleStage(e)),
       status: text(e.status).replace(/_/g, ' '),
       sales_rep: text(e.assignedTo) || 'Unassigned',
-      collected: total(received),
-      due: e.proposalAccepted || paidBase > 0 ? Math.max(0, value - paidBase) : 0,
+      collected: balance.collected + balance.extras,
+      due: (isAccepted(e) ? balance.remaining : 0) + extrasDueFor(extras, saleId),
       created_on: toDate(e.createdAt),
     };
   });
@@ -208,13 +201,44 @@ export const targetRows = (targets: any[]): Row[] =>
     percent: Math.round(toNumber(t.achievementPercentage)),
   }));
 
-export const expenseRows = (expenses: any[]): Row[] =>
-  expenses.map((e) => ({
-    date: toDate(e.date),
-    category: text(e.category),
-    description: text(e.description),
-    amount: toNumber(e.amount),
-    recorded_by: text(e.recordedBy),
+const addMonths = (ymd: string, count: number) => {
+  const [year, month, day] = ymd.split('-').map(Number);
+  const last = new Date(Date.UTC(year, month + count, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month - 1 + count, Math.min(day, last))).toISOString().slice(0, 10);
+};
+
+/** One row each time an expense was due up to today, the way Finance counts recurring costs. */
+export function expenseRows(expenses: any[], today: string): Row[] {
+  const rows: Row[] = [];
+  expenses.forEach((e) => {
+    const start = toDate(e.date);
+    const repeats = text(e.recurrence) || 'one-time';
+    const ends = toDate(e.endDate);
+    const until = ends && ends < today ? ends : today;
+    const add = (date: string | null) =>
+      rows.push({ date, category: text(e.category), description: text(e.description), amount: toNumber(e.amount), repeats, recorded_by: text(e.recordedBy) });
+    if (!start || repeats === 'one-time') return void add(start);
+    for (let i = 0; i < 2000; i++) {
+      const date = repeats === 'weekly' ? addDays(start, i * 7) : addMonths(start, repeats === 'yearly' ? i * 12 : i);
+      if (date > until) break;
+      add(date);
+    }
+  });
+  return rows;
+}
+
+export const invoiceRows = (invoices: any[]): Row[] =>
+  invoices.map((i) => ({
+    number: text(i.number),
+    client: text(i.clientName),
+    amount: toNumber(i.amount),
+    paid: toNumber(i.paid),
+    due: toNumber(i.due),
+    status: text(i.status),
+    issued_on: toDate(i.issueDate),
+    due_on: toDate(i.dueDate),
+    service: text(i.service),
+    sales_rep: text(i.assignedTo) || 'Unassigned',
   }));
 
 // ── Query ────────────────────────────────────────────────────────────────────

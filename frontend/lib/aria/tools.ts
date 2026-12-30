@@ -5,8 +5,8 @@
  */
 import type Anthropic from '@anthropic-ai/sdk';
 import {
-  addDays, compact, editRows, expenseRows, groupBy, leadRows, marketingRows, MAX_ROWS, OPS, paymentRows, QueryError,
-  repeatSaleRows, runQuery, shootRows, similarNames, targetRows, teamRows, toDate, type Query, type Row,
+  addDays, compact, editRows, expenseRows, groupBy, invoiceRows, leadRows, marketingRows, MAX_ROWS, OPS, paymentRows, paymentState, QueryError,
+  repeatSaleRows, runQuery, shootRows, similarNames, targetRows, teamRows, toDate, toNumber, type Query, type Row,
 } from './data';
 import { STAGES } from '../stages';
 
@@ -14,6 +14,7 @@ export interface AriaUser {
   id: string;
   name: string;
   email: string;
+  username: string;
   role: string;
 }
 
@@ -46,25 +47,38 @@ const list = async (ctx: Context, path: string, key: string): Promise<any[]> => 
   if (!Array.isArray(data?.[key])) throw new Error(`Unexpected reply from ${path}`);
   return data[key];
 };
-const leads = (ctx: Context) => list(ctx, '/clients', 'leads');
-const sales = (ctx: Context) => list(ctx, '/upsell-crosssell', 'entries');
+/** The backend already limits sales reps to their own records. Checked again here so a change there can't leak others'. */
+const own = (ctx: Context, records: any[]) =>
+  ctx.user.role === 'sales'
+    ? records.filter((r) => [ctx.user.name, ctx.user.email, ctx.user.username].some((me) => same(r.assignedTo, me)))
+    : records;
+const leads = async (ctx: Context) => own(ctx, await list(ctx, '/clients', 'leads'));
+const sales = async (ctx: Context) => own(ctx, await list(ctx, '/upsell-crosssell', 'entries'));
 
-/** The payments endpoint returns everyone's payments, so a sales rep's view is narrowed here. */
-async function payments(ctx: Context) {
-  const [all, myLeads, mySales] = await Promise.all([list(ctx, '/payments', 'payments'), leads(ctx), sales(ctx)]);
-  if (MANAGERS.indexOf(ctx.user.role) >= 0) return all;
+/**
+ * Payments, plus extras the client has been asked to pay but hasn't yet. The backend
+ * returns everyone's, so a sales rep's view is narrowed here.
+ */
+async function money(ctx: Context): Promise<{ payments: any[]; extras: any[] }> {
+  const [payments, reply, myLeads, mySales] = await Promise.all([list(ctx, '/payments', 'payments'), ctx.load('/payments'), leads(ctx), sales(ctx)]);
+  const extras: any[] = reply.openExtras ?? [];
+  if (MANAGERS.indexOf(ctx.user.role) >= 0) return { payments, extras };
   const leadIds = groupBy(myLeads, (l) => String(l.leadId));
   const saleIds = groupBy(mySales, (e) => String(e._id));
-  return all.filter((p) => (p.upsellCrossSellId ? saleIds[p.upsellCrossSellId] : leadIds[p.leadId]));
+  const mine = (p: any) => Boolean(p.upsellCrossSellId ? saleIds[p.upsellCrossSellId] : leadIds[p.leadId]);
+  return { payments: payments.filter(mine), extras: extras.filter(mine) };
 }
 
 const LEAD_FIELDS = ['lead_id', 'name', 'phone', 'email', 'service', 'value', 'stage', 'status', 'sales_rep', 'source', 'added_on', 'proposal_sent_on', 'days_waiting_on_proposal', 'collected', 'due'];
-const allLeadRows = async (ctx: Context) => leadRows(await leads(ctx), await payments(ctx), ctx.today);
+const allLeadRows = async (ctx: Context) => {
+  const [all, paid] = await Promise.all([leads(ctx), money(ctx)]);
+  return leadRows(all, paid.payments, paid.extras, ctx.today);
+};
 
 export const DATASETS: Record<string, Dataset> = {
   leads: {
     roles: SELLERS,
-    about: `New-business pipeline. stage is one of ${STAGES.map((s) => `${s.label} (${s.hint.toLowerCase()})`).join(', ')}. value = quoted price. due = still to collect on accepted proposals.`,
+    about: `New-business pipeline. stage is one of ${STAGES.map((s) => `${s.label} (${s.hint.toLowerCase()})`).join(', ')}. value = quoted price. due = still to collect on accepted proposals, unpaid extras included.`,
     fields: LEAD_FIELDS,
     rows: async (ctx) => (await allLeadRows(ctx)).filter((r) => r.in_leads_pipeline),
   },
@@ -78,15 +92,36 @@ export const DATASETS: Record<string, Dataset> = {
     roles: SELLERS,
     about: 'Further sales to existing clients. type: Upsell, Cross-sell or New sale. Same stages as leads.',
     fields: ['sale_id', 'lead_id', 'client', 'type', 'services', 'value', 'stage', 'status', 'sales_rep', 'collected', 'due', 'created_on'],
-    rows: async (ctx) => repeatSaleRows(await sales(ctx), await payments(ctx)),
+    rows: async (ctx) => {
+      const [all, paid] = await Promise.all([sales(ctx), money(ctx)]);
+      return repeatSaleRows(all, paid.payments, paid.extras);
+    },
+  },
+  dues: {
+    roles: SELLERS,
+    about: 'Who owes money: one row per sale with something still to collect, first projects and repeat sales together. The place to answer any question about outstanding money. sale: New business, Upsell, Cross-sell or New sale. proof_to_verify = the client says they have paid this much and someone must check it.',
+    fields: ['lead_id', 'client', 'sale', 'service', 'due', 'value', 'collected', 'proof_to_verify', 'stage', 'sales_rep'],
+    rows: async (ctx) => {
+      const [first, repeat, paid] = await Promise.all([allLeadRows(ctx), DATASETS.repeat_sales.rows(ctx, {}), money(ctx)]);
+      const waiting = groupBy(paid.payments.filter((p) => paymentState(p) === 'awaiting_verification'), (p) => `${p.leadId}|${p.upsellCrossSellId ?? ''}`);
+      const row = (r: Row, client: Row[string], sale: Row[string], service: Row[string], saleId: string): Row => ({
+        lead_id: r.lead_id, client, sale, service, due: r.due, value: r.value, collected: r.collected,
+        proof_to_verify: (waiting[`${r.lead_id}|${saleId}`] ?? []).reduce((sum, p) => sum + toNumber(p.amount), 0),
+        stage: r.stage, sales_rep: r.sales_rep,
+      });
+      return [
+        ...first.map((r) => row(r, r.name, 'New business', r.service, '')),
+        ...repeat.map((r) => row(r, r.client, r.type, r.services, String(r.sale_id))),
+      ].filter((r) => Number(r.due) > 0).sort((a, b) => Number(b.due) - Number(a.due));
+    },
   },
   payments: {
     roles: SELLERS,
     about: 'One row per instalment or payment link. state: received, awaiting_verification (client sent proof) or not_paid (link sent). For revenue use state is received and received_on. kind: new_business or repeat_sale. mode: Online or Cash.',
     fields: ['payment_id', 'lead_id', 'client', 'amount', 'state', 'status', 'mode', 'label', 'kind', 'sales_rep', 'link_sent_on', 'received_on'],
     rows: async (ctx) => {
-      const [p, l, s] = await Promise.all([payments(ctx), leads(ctx), sales(ctx)]);
-      return paymentRows(p, l, s);
+      const [paid, l, s] = await Promise.all([money(ctx), leads(ctx), sales(ctx)]);
+      return paymentRows(paid.payments, l, s);
     },
   },
   shoots: {
@@ -124,9 +159,15 @@ export const DATASETS: Record<string, Dataset> = {
   },
   expenses: {
     roles: ['manager', 'super_admin'],
-    about: 'Studio costs.',
-    fields: ['date', 'category', 'description', 'amount', 'recorded_by'],
-    rows: async (ctx) => expenseRows(await list(ctx, '/expenses', 'expenses')),
+    about: 'Studio costs. A recurring cost has one row for each date it was due. repeats: one-time, weekly, monthly or yearly.',
+    fields: ['date', 'category', 'description', 'amount', 'repeats', 'recorded_by'],
+    rows: async (ctx) => expenseRows(await list(ctx, '/expenses', 'expenses'), ctx.today),
+  },
+  invoices: {
+    roles: ['manager', 'super_admin'],
+    about: 'Everything billed, by invoice or payment link. status: paid, partial, unpaid, overdue or cancelled. For what clients owe in all, use dues, since some of it may not be billed yet.',
+    fields: ['number', 'client', 'amount', 'paid', 'due', 'status', 'issued_on', 'due_on', 'service', 'sales_rep'],
+    rows: async (ctx) => invoiceRows(await list(ctx, '/finance/overview', 'invoices')),
   },
 };
 
@@ -243,10 +284,10 @@ async function queryCrm(ctx: Context, args: any) {
   const result: Record<string, unknown> = runQuery(rows, dataset.fields, query);
   const unlisted = rows.length && !result.matched ? nameHint(rows, query) : null;
   return {
+    covers: coverage(ctx, args.dataset),
     ...result,
     rows: result.rows ? (result.rows as Row[]).map((r) => pick(r, dataset.fields)) : undefined,
     ...(unlisted ? { similar_names: unlisted } : {}),
-    ...(args.dataset === 'payments' ? cashNote(rows, query) : {}),
   };
 }
 
@@ -262,13 +303,11 @@ function nameHint(rows: Row[], query: Query) {
   return found.length ? found : null;
 }
 
-/** The Finance page leaves out cash that hasn't been marked verified. Say so rather than let two totals disagree silently. */
-function cashNote(rows: Row[], query: Query) {
-  if (!(query.sum ?? []).length) return {};
-  const base = { filters: query.filters, sum: ['amount'], limit: 1 };
-  const cash = runQuery(rows.filter((r) => r.state === 'received' && !/verified|confirmed/i.test(String(r.status))), DATASETS.payments.fields, base) as any;
-  return cash.total_amount > 0 ? { note: `Includes ${cash.total_amount} in cash or completed payments that the Finance page does not count as collected.` } : {};
-}
+/** Said with every result, so a person's own total is never passed off as the studio's. */
+const coverage = (ctx: Context, dataset?: string) =>
+  MANAGERS.indexOf(ctx.user.role) >= 0 || dataset === 'team' || dataset === 'sales_targets'
+    ? 'the whole studio'
+    : `only ${ctx.user.name}'s own records, NOT the studio total, which they can't see`;
 
 const count = (rows: Row[]) => rows.length;
 const top = (rows: Row[], fields: string[], max = 5) => rows.slice(0, max).map((r) => compact(pick(r, fields)));
@@ -283,13 +322,13 @@ async function overview(ctx: Context) {
   const { role } = ctx.user;
   const can = (name: string) => DATASETS[name].roles.indexOf(role) >= 0;
   const get = (name: string) => (can(name) ? DATASETS[name].rows(ctx, {}) : Promise.resolve(null));
-  const [pipeline, repeat, paid, shoots, edits, marketing] = await Promise.all(
-    ['leads', 'repeat_sales', 'payments', 'shoots', 'editing_tasks', 'marketing_tasks'].map(get)
+  const [pipeline, repeat, dues, paid, shoots, edits, marketing] = await Promise.all(
+    ['leads', 'repeat_sales', 'dues', 'payments', 'shoots', 'editing_tasks', 'marketing_tasks'].map(get)
   );
   const month = ctx.today.slice(0, 7);
-  const out: Record<string, unknown> = { today: ctx.today, scope: MANAGERS.indexOf(role) >= 0 ? 'whole studio' : 'this person\'s own work' };
+  const out: Record<string, unknown> = { today: ctx.today, covers: coverage(ctx) };
 
-  if (pipeline && repeat && paid) {
+  if (pipeline && repeat && dues && paid) {
     const received = paid.filter((p) => p.state === 'received' && String(p.received_on).slice(0, 7) === month);
     const waiting = paid.filter((p) => p.state === 'awaiting_verification');
     const stale = pipeline.filter((l) => Number(l.days_waiting_on_proposal) > 3);
@@ -297,8 +336,9 @@ async function overview(ctx: Context) {
     out.repeat_sales_by_stage = byStage(repeat);
     out.money = {
       received_this_month: add(received, 'amount'),
-      still_to_collect_new_business: add(pipeline, 'due'),
-      still_to_collect_repeat_sales: add(repeat, 'due'),
+      still_to_collect_total: add(dues, 'due'),
+      of_which_new_business: add(dues.filter((d) => d.sale === 'New business'), 'due'),
+      of_which_repeat_sales: add(dues.filter((d) => d.sale !== 'New business'), 'due'),
     };
     out.payments_to_verify = { count: count(waiting), amount: add(waiting, 'amount'), first: top(waiting, ['client', 'amount', 'label']) };
     out.proposals_waiting_over_3_days = { count: count(stale), first: top(stale, ['name', 'value', 'days_waiting_on_proposal']) };
@@ -345,17 +385,17 @@ async function clientDetails(ctx: Context, search: string) {
   }
   const id = hits[0].lead_id;
   const about = async (name: string, fields: string[], sortBy: string) => {
-    const own = (await DATASETS[name].rows(ctx, {})).filter((r) => r.lead_id === id);
-    own.sort((a, b) => String(b[sortBy] ?? '').localeCompare(String(a[sortBy] ?? '')));
-    return { count: own.length, list: top(own, fields, 8) };
+    const found = (await DATASETS[name].rows(ctx, {})).filter((r) => r.lead_id === id);
+    found.sort((a, b) => String(b[sortBy] ?? '').localeCompare(String(a[sortBy] ?? '')));
+    return { count: found.length, list: top(found, fields, 8) };
   };
   const [paid, shoots, edits, repeat] = await Promise.all([
     about('payments', ['amount', 'state', 'label', 'mode', 'kind', 'link_sent_on', 'received_on'], 'link_sent_on'),
     about('shoots', ['date', 'start', 'end', 'service', 'crew', 'booking', 'footage_uploaded'], 'date'),
     about('editing_tasks', ['task', 'editor', 'status', 'deadline', 'overdue'], 'deadline'),
-    about('repeat_sales', ['type', 'services', 'value', 'stage', 'due', 'created_on'], 'created_on'),
+    about('repeat_sales', ['type', 'services', 'value', 'stage', 'collected', 'due', 'created_on'], 'created_on'),
   ]);
-  return { client: compact(pick(hits[0], [...LEAD_FIELDS, 'is_client'])), note: 'value, collected and due cover the first project only', payments: paid, shoots, edits, repeat_sales: repeat };
+  return { client: compact(pick(hits[0], [...LEAD_FIELDS, 'is_client'])), note: 'value, collected and due under client cover the first project only. Add repeat_sales for everything they owe.', payments: paid, shoots, edits, repeat_sales: repeat };
 }
 
 async function attendance(ctx: Context, args: any) {

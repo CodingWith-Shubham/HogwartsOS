@@ -77,8 +77,19 @@ const digits = (value) => String(value || "").replace(/\D/g, "");
 /** 98765 43210, 098765..., +91 98765... all become 919876543210. '' when it is not a phone number. */
 export const normalizePhone = (value) => {
     const number = digits(value).replace(/^0+/, "");
+    // A plus means the country code is there: +65 8123 4567 is Singapore, not an Indian mobile.
+    if (/^\s*\+/.test(String(value || "")) && !/^9\d{9}$/.test(number)) return number.length >= 8 && number.length <= 15 ? number : "";
     if (number.length === 10) return `91${number}`;
     return number.length >= 11 && number.length <= 15 ? number : "";
+};
+
+/** Finds a number however it was typed: 98765 43210 also matches +919876543210. */
+export const phonePattern = (value) => {
+    const number = normalizePhone(value);
+    if (!number) return new RegExp(`^${String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+    const indian = number.length === 12 && number.startsWith("91");
+    const spaced = [...(indian ? number.slice(2) : number)].join("\\D*");
+    return new RegExp(`^\\D*${indian ? "(?:0*9\\D*1|0)?\\D*" : "(?:00)?"}${spaced}\\D*$`);
 };
 
 const metaText = (m) =>
@@ -106,7 +117,7 @@ export const parseWebhook = (body) => {
                 if (m.type === "reaction") return;
                 messages.push({
                     externalId: m.id,
-                    phone: normalizePhone(m.from),
+                    phone: normalizePhone(`+${digits(m.from)}`),
                     name: contact?.profile?.name || "",
                     from: "client",
                     type: m.type === "button" || m.type === "interactive" ? "text" : m.type || "text",
@@ -130,7 +141,7 @@ export const parseWebhook = (body) => {
         if (sender === "USER" || sender === "AGENT") {
             messages.push({
                 externalId: m.id,
-                phone: normalizePhone(m.phone_number),
+                phone: normalizePhone(`+${digits(m.phone_number)}`),
                 name: sender === "USER" ? m.user_name || "" : "",
                 from: sender === "USER" ? "client" : "staff",
                 type: ["image", "video", "audio", "sticker", "location"].includes(type) ? type : type === "file" ? "document" : "text",

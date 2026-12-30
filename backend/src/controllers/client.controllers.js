@@ -11,6 +11,7 @@ import { MarketingTask } from "../models/marketing.models.js";
 import { UpsellCrossSell } from "../models/upsellCrossSell.models.js";
 import { asyncHandler } from "../utils/async-handler.js";
 import { isVerifiedPayment } from "../utils/payments.js";
+import { phonePattern } from "../services/aisensy.service.js";
 import { leadProgress } from "../utils/progress.js";
 
 const getClients = asyncHandler(async (req, res) => {
@@ -134,7 +135,8 @@ const createClient = asyncHandler(async (req, res) => {
     const clientEmail = (body.clientEmail || body.email || "").trim().toLowerCase();
 
     const duplicateQuery = { $or: [] };
-    if (phoneNumber) duplicateQuery.$or.push({ phoneNumber });
+    const samePhone = phoneNumber ? phonePattern(phoneNumber) : null;
+    if (samePhone) duplicateQuery.$or.push({ phoneNumber: { $regex: samePhone } });
     if (clientEmail) duplicateQuery.$or.push({ clientEmail: { $regex: new RegExp(`^${clientEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
 
     if (duplicateQuery.$or.length > 0) {
@@ -143,9 +145,9 @@ const createClient = asyncHandler(async (req, res) => {
             if (skipIfDuplicate) {
                 // Silently skip — return the existing lead so the frontend can
                 // mark the row as "skipped" rather than "error".
-                return res.status(200).json(new ApiResponse(200, { lead: existingClient, skipped: true }, `Skipped: duplicate ${existingClient.phoneNumber === phoneNumber ? 'phone' : 'email'} (Lead ID: ${existingClient.leadId}).`));
+                return res.status(200).json(new ApiResponse(200, { lead: existingClient, skipped: true }, `Skipped: duplicate ${samePhone?.test(existingClient.phoneNumber) ? 'phone' : 'email'} (Lead ID: ${existingClient.leadId}).`));
             }
-            const matchType = existingClient.phoneNumber === phoneNumber ? 'phone number' : 'email address';
+            const matchType = samePhone?.test(existingClient.phoneNumber) ? 'phone number' : 'email address';
             throw new ApiError(409, `A lead with this ${matchType} already exists (Lead ID: ${existingClient.leadId}).`);
         }
     }

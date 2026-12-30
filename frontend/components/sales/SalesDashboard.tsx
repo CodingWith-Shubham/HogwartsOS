@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/shared/PageHeader';
+import { PhoneInput, phoneProblem } from '@/components/shared/PhoneInput';
 import { StatCard } from '@/components/shared/StatCard';
 import { LeadStatusBadge } from '@/components/shared/Badges';
 import { DataTable, type Column } from '@/components/shared/DataTable';
@@ -1039,12 +1040,10 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       }
     }
 
-    if (phone) {
-      const phoneRegex = /^\+?[\d\s-]{10,}$/;
-      if (!phoneRegex.test(phone)) {
-        toast.error('Invalid Phone Number', { description: 'Please enter a valid phone number with at least 10 digits.' });
-        return;
-      }
+    const problem = phoneProblem(phone);
+    if (problem) {
+      toast.error('Check the phone number', { description: problem });
+      return;
     }
 
     setCreatingLead(true);
@@ -2300,7 +2299,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
               </div>
               <div className="space-y-2">
                 <Label htmlFor="contact">Phone</Label>
-                <Input id="contact" name="contact" placeholder="+91 ..." />
+                <PhoneInput id="contact" name="contact" />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="whatsapp">Contact person</Label>

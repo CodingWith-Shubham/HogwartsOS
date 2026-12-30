@@ -37,7 +37,7 @@ const { Client } = await import("../src/models/client.models.js");
 const { Payment } = await import("../src/models/payment.models.js");
 const { Shoot } = await import("../src/models/shoot.models.js");
 const { WhatsappConversation, WhatsappMessage, WhatsappSettings } = await import("../src/models/whatsapp.models.js");
-const { normalizePhone } = await import("../src/services/aisensy.service.js");
+const { normalizePhone, phonePattern } = await import("../src/services/aisensy.service.js");
 const { answerWithAi, receiveMessage } = await import("../src/services/whatsapp.service.js");
 const { dueReminders, runAutomaticReminders } = await import("../src/services/whatsappReminders.service.js");
 const { readAnswer } = await import("../src/services/whatsappAi.service.js");
@@ -85,6 +85,15 @@ const tests = {
     "phone numbers are tidied": () => {
         ["98765 43210", "09876543210", "+91 98765-43210", "919876543210"].forEach((v) => assert.equal(normalizePhone(v), "919876543210"));
         assert.equal(normalizePhone("n/a"), "");
+        // With a plus the country code is already there.
+        assert.equal(normalizePhone("+65 8123 4567"), "6581234567");
+        assert.equal(normalizePhone("+971501234567"), "971501234567");
+        assert.equal(normalizePhone("+9876543210"), "919876543210");
+        const same = phonePattern("+919876543210");
+        ["9876543210", "98765 43210", "09876543210", "919876543210", "+91 98765-43210"].forEach((v) => assert.ok(same.test(v), v));
+        ["9876543211", "919876543", "+65 8123 4567"].forEach((v) => assert.ok(!same.test(v), v));
+        assert.ok(phonePattern("+6581234567").test("+65 8123 4567"));
+        assert.ok(!phonePattern("+6581234567").test("+91 6581234567"));
     },
     "a webhook with a wrong signature is refused": async () => {
         assert.equal(await hook(meta("x", "919000000001", "hi"), "wrong"), 401);

@@ -17,7 +17,12 @@ import { FilterChips } from '@/components/shared/FilterChips';
 import { PaymentHistory } from '@/components/shared/PaymentHistory';
 import { StageTrack } from '@/components/shared/Stages';
 import { isClientRecord } from '@/lib/clients';
-import { leadStage, repeatSaleStage, SALE_TYPES, type SaleType } from '@/lib/stages';
+import { isAccepted } from '@/lib/repeat-sales';
+import { StatCard } from '@/components/shared/StatCard';
+import { serviceLabel } from '@/components/pipeline/stageDialogShared';
+import { clientAccount } from '@/lib/payments';
+import { leadStage, repeatSaleStage, SALE_TYPES, type SaleType, type StageId } from '@/lib/stages';
+import { parseCost } from '@/components/pipeline/stageDialogShared';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,8 +40,7 @@ import { useAuth } from '@/lib/auth-context';
 import { authFetch } from '@/lib/auth-fetch';
 import { toast } from 'sonner';
 import { ClientProfileModal } from '@/components/client-profile/ClientProfileModal';
-import { UpsellCrossSellModal } from '@/components/clients/UpsellCrossSellModal';
-import { UpsellStatusBadge, type UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellPipeline';
+import { saleEpisode, type UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellPipeline';
 import Link from 'next/link';
 import {
   Sheet,
@@ -80,12 +84,19 @@ const CLIENT_STATUSES = [
   'On Hold',
 ];
 
+type ProjectKind = 'present' | SaleType;
+
+/** Everything a client buys, in the order it is shown and added up. */
+const PROJECT_KINDS: { kind: ProjectKind; label: string }[] = [
+  { kind: 'present', label: 'Present project' },
+  ...(Object.keys(SALE_TYPES) as SaleType[]).map((t) => ({ kind: t, label: SALE_TYPES[t].plural })),
+];
+
 export default function ClientsPage() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [leads, setLeads] = useState<any[]>([]);
-  const [invoices, setInvoices] = useState<any[]>([]);
   const [shoots, setShoots] = useState<any[]>([]);
   const [editing, setEditing] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
@@ -110,17 +121,15 @@ export default function ClientsPage() {
   const [clientToDelete, setClientToDelete] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Upsell & Cross-Sell pipeline state (isolated from the Lead model)
-  const [ucxModalOpen, setUcxModalOpen] = useState(false);
-  const [selectedUcxClient, setSelectedUcxClient] = useState<any | null>(null);
+  // Repeat sales, shown here only as part of the client's record
   const [ucxEntries, setUcxEntries] = useState<UpsellCrossSellEntry[]>([]);
   const [salesLoaded, setSalesLoaded] = useState(false);
   const [filter, setFilter] = useState<'all' | 'active' | 'finished'>('all');
 
   // Payment history dialog state
   const [paymentHistoryClient, setPaymentHistoryClient] = useState<any | null>(null);
-  const [clientPayments, setClientPayments] = useState<any[]>([]);
-  const [loadingClientPayments, setLoadingClientPayments] = useState(false);
+  const [payments, setPayments] = useState<any[]>([]);
+  const [openExtras, setOpenExtras] = useState<any[]>([]);
 
   const fetchUpsells = useCallback(async () => {
     try {
@@ -134,44 +143,29 @@ export default function ClientsPage() {
     }
   }, []);
 
-  // Fetch all payments for a specific client's leadId (including upsell-tagged ones)
-  const fetchClientPayments = useCallback(async (leadId: string) => {
-    setLoadingClientPayments(true);
-    try {
-      const res = await authFetch(`/api/payments?leadId=${encodeURIComponent(leadId)}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok) {
-        setClientPayments(data.payments ?? []);
-      } else {
-        setClientPayments([]);
-      }
-    } catch {
-      setClientPayments([]);
-    } finally {
-      setLoadingClientPayments(false);
-    }
-  }, []);
-
   const triggerFetch = useCallback(async () => {
     try {
-      const [clientsRes, realtimeRes, shootsRes, editingRes, usersRes] = await Promise.all([
+      const [clientsRes, paymentsRes, shootsRes, editingRes, usersRes] = await Promise.all([
         fetch('/api/clients', { cache: 'no-store' }),
-        fetch('/api/realtime-data', { cache: 'no-store' }),
+        fetch('/api/payments', { cache: 'no-store' }),
         fetch('/api/shoots', { cache: 'no-store' }),
         fetch('/api/editing', { cache: 'no-store' }),
         fetch('/api/users', { cache: 'no-store' }),
       ]);
 
-      const [clientsJson, realtimeJson, shootsJson, editingJson, usersJson] = await Promise.all([
+      const [clientsJson, paymentsJson, shootsJson, editingJson, usersJson] = await Promise.all([
         clientsRes.json(),
-        realtimeRes.json(),
+        paymentsRes.json(),
         shootsRes.json(),
         editingRes.json(),
         usersRes.json(),
       ]);
 
       if (clientsRes.ok) setLeads(clientsJson.leads ?? []);
-      if (realtimeRes.ok) setInvoices(realtimeJson.invoices ?? []);
+      if (paymentsRes.ok) {
+        setPayments(paymentsJson.payments ?? []);
+        setOpenExtras(paymentsJson.openExtras ?? []);
+      }
       if (shootsRes.ok) setShoots(shootsJson.shoots ?? []);
       if (editingRes.ok) setEditing(editingJson.tasks ?? []);
       if (usersRes.ok) {
@@ -248,13 +242,6 @@ export default function ClientsPage() {
     setSheetOpen(true);
   };
 
-  const handleNewSale = (c: any) => {
-    const lead = leads.find((l) => l.leadId === c.id);
-    if (!lead) return;
-    setSelectedUcxClient(lead);
-    setUcxModalOpen(true);
-  };
-
   const openProfile = (c: any) => {
     setSelectedProfileClient({
       name: c.name,
@@ -264,13 +251,7 @@ export default function ClientsPage() {
     setProfileModalOpen(true);
   };
 
-  const openClient = useCallback(
-    (lead: any) => {
-      setPaymentHistoryClient(lead);
-      void fetchClientPayments(lead.leadId);
-    },
-    [fetchClientPayments]
-  );
+  const openClient = setPaymentHistoryClient;
 
   // Search links here with ?open=<leadId>. Handle it once, then drop it from the address.
   useEffect(() => {
@@ -396,9 +377,15 @@ export default function ClientsPage() {
 
   const isEditable = ['manager', 'admin', 'super_admin', 'sales'].includes(user?.role ?? '');
 
+  const paymentsByLead = new Map<string, any[]>();
+  payments.forEach((p) => paymentsByLead.set(p.leadId, [...(paymentsByLead.get(p.leadId) ?? []), p]));
+
   const clientsData = leads.filter(isClientRecord).map((lead) => {
     const shootCount = shoots.filter((x) => x.leadId === lead.leadId).length;
     const editCount = editing.filter((x) => x.leadId === lead.leadId).length;
+    // Clients added by hand have no first project to track.
+    const stage: StageId | null =
+      lead.isExistingClient && ['', 'New Lead', 'Existing Client'].includes(lead.status || '') ? null : leadStage(lead);
     return {
       id: lead.leadId,
       name: lead.name || 'Unnamed client',
@@ -408,12 +395,37 @@ export default function ClientsPage() {
       service: lead.servicePitched || '',
       profileImage: lead.profileImage || '',
       projects: Math.max(shootCount, editCount),
-      revenue: invoices
-        .filter((i) => i.projectId === lead.leadId && i.status === 'paid')
-        .reduce((sum, inv) => sum + inv.amount, 0),
+      account: clientAccount(paymentsByLead.get(lead.leadId) ?? [], [
+        // The original project comes first, then every repeat order, open or finished.
+        {
+          id: '',
+          title: lead.servicePitched || 'Present project',
+          detail: stage ? 'Present project' : 'Present project, before this CRM',
+          href: lead.isExistingClient ? '' : `/sales?open=${encodeURIComponent(lead.leadId)}`,
+          stage,
+          cost: parseCost(lead.cost),
+          status: lead.status as string | undefined,
+          kind: 'present' as ProjectKind,
+          declined: false,
+          accepted: true,
+        },
+        ...ucxEntries
+          .filter((e) => e.clientLeadId === lead.leadId)
+          .map((e) => ({
+            id: e._id,
+            title: serviceLabel(e.services.join(', ')) || 'Service not chosen yet',
+            detail: [SALE_TYPES[e.type].label, saleEpisode(e)].filter(Boolean).join(', '),
+            href: `/repeat-sales?open=${e._id}`,
+            stage: repeatSaleStage(e) as StageId | null,
+            cost: e.cost,
+            status: undefined,
+            kind: e.type as ProjectKind,
+            declined: Boolean(e.proposalRevoked) && !isAccepted(e),
+            accepted: isAccepted(e),
+          })),
+      ], openExtras.filter((x) => x.leadId === lead.leadId)),
       sales: ucxEntries.filter((e) => e.clientLeadId === lead.leadId && e.status !== 'delivered'),
-      // Clients added by hand have no first project to track.
-      stage: lead.isExistingClient && ['', 'New Lead', 'Existing Client'].includes(lead.status || '') ? null : leadStage(lead),
+      stage,
     };
   });
   type ClientRow = (typeof clientsData)[number];
@@ -476,7 +488,7 @@ export default function ClientsPage() {
     },
     {
       key: 'stage',
-      header: 'First project',
+      header: 'Present project',
       cell: (c) =>
         c.stage ? <StageTrack stage={c.stage} /> : <span className="text-muted-foreground">Added directly</span>,
     },
@@ -487,18 +499,40 @@ export default function ClientsPage() {
       sortValue: (c) => c.sales.length,
       cell: (c) =>
         c.sales.length ? (
-          <span>{c.sales.map((e) => SALE_TYPES[e.type as SaleType].label).join(', ')}</span>
+          <span>
+            {(Object.keys(SALE_TYPES) as SaleType[])
+              .map((type) => ({ type, count: c.sales.filter((e) => e.type === type).length }))
+              .filter(({ count }) => count > 0)
+              .map(({ type, count }) => `${count} ${SALE_TYPES[type][count === 1 ? 'label' : 'plural'].toLowerCase()}`)
+              .join(', ')}
+          </span>
         ) : (
           <span className="text-muted-foreground">{salesLoaded ? 'None' : 'Loading'}</span>
         ),
     },
     {
-      key: 'revenue',
-      header: 'Paid to date',
+      key: 'total',
+      header: 'Total',
       sortable: true,
-      sortValue: (c) => c.revenue,
+      sortValue: (c) => c.account.total,
       className: 'md:text-right',
-      cell: (c) => <span className="font-medium tabular-nums">{formatINR(c.revenue)}</span>,
+      cell: (c) => <span className="tabular-nums">{formatINR(c.account.total)}</span>,
+    },
+    {
+      key: 'collected',
+      header: 'Collected',
+      sortable: true,
+      sortValue: (c) => c.account.collected,
+      className: 'md:text-right',
+      cell: (c) => <span className="tabular-nums">{formatINR(c.account.collected)}</span>,
+    },
+    {
+      key: 'outstanding',
+      header: 'Remaining',
+      sortable: true,
+      sortValue: (c) => c.account.outstanding,
+      className: 'md:text-right',
+      cell: (c) => <span className="font-medium tabular-nums">{formatINR(c.account.outstanding)}</span>,
     },
     {
       key: 'actions',
@@ -506,21 +540,13 @@ export default function ClientsPage() {
       mobileFooter: true,
       cell: (c) => (
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          {isEditable && (
-            <Button size="sm" variant="outline" onClick={() => handleNewSale(c)}>
-              New sale
-            </Button>
-          )}
           {clientMenu(c)}
         </div>
       ),
     },
   ];
 
-  const openRow = paymentHistoryClient && clientsData.find((c) => c.id === paymentHistoryClient.leadId);
-  const openSales = paymentHistoryClient
-    ? ucxEntries.filter((e) => e.clientLeadId === paymentHistoryClient.leadId)
-    : [];
+  const openRow = paymentHistoryClient ? clientsData.find((c) => c.id === paymentHistoryClient.leadId) : undefined;
 
   return (
     <div>
@@ -550,6 +576,25 @@ export default function ClientsPage() {
         }
       />
 
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {[
+          ['Total amount', 'total', 'Projects, new sales, upsells, cross-sells and add-ons'],
+          ['Total collected', 'collected', 'Verified payments'],
+          ['Total remaining', 'outstanding', 'Still to be paid'],
+        ].map(([title, key, description]) => (
+          <StatCard
+            key={key}
+            title={title}
+            value={
+              salesLoaded
+                ? formatINR(visibleClients.reduce((sum, c) => sum + c.account[key as 'total' | 'collected' | 'outstanding'], 0))
+                : '…'
+            }
+            description={description}
+          />
+        ))}
+      </div>
+
       <DataTable
         data={visibleClients}
         columns={columns}
@@ -576,7 +621,6 @@ export default function ClientsPage() {
         onOpenChange={(open) => {
           if (!open) {
             setPaymentHistoryClient(null);
-            setClientPayments([]);
           }
         }}
       >
@@ -588,21 +632,109 @@ export default function ClientsPage() {
                 <SheetDescription>{[openRow.person, openRow.service].filter(Boolean).join(', ') || 'Client'}</SheetDescription>
               </SheetHeader>
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                {isEditable && (
-                  <Button size="sm" onClick={() => handleNewSale(openRow)}>
-                    New sale
-                  </Button>
-                )}
                 <Button size="sm" variant="outline" onClick={() => openProfile(openRow)}>
                   Creative profile
                 </Button>
                 {isEditable && clientMenu(openRow)}
               </div>
-              {openRow.stage && (
-                <>
-                  <h3 className="mb-3 mt-8 text-[15px] font-semibold">First project</h3>
-                  <StageTrack stage={openRow.stage} labels />
-                </>
+              <dl className="mt-6 grid grid-cols-3 gap-3 rounded-lg bg-muted px-4 py-3">
+                {[
+                  ['Total', openRow.account.total],
+                  ['Collected', openRow.account.collected],
+                  ['Remaining', openRow.account.outstanding],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                    <dd className="text-lg font-semibold tabular-nums">{formatINR(value as number)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <table className="mt-4 w-full text-right tabular-nums">
+                <thead className="border-b text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="py-2 text-left font-normal">Type</th>
+                    <th scope="col" className="py-2 font-normal">Total</th>
+                    <th scope="col" className="py-2 font-normal">Collected</th>
+                    <th scope="col" className="py-2 font-normal">Remaining</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {PROJECT_KINDS.map(({ kind, label }) => {
+                    const rows = openRow.account.rows.filter((r) => r.kind === kind);
+                    const add = (value: (r: (typeof rows)[number]) => number) => formatINR(rows.reduce((sum, r) => sum + value(r), 0));
+                    return (
+                      <tr key={kind} className={rows.length === 0 ? 'text-muted-foreground' : ''}>
+                        <th scope="row" className="py-2 text-left font-medium">
+                          {label}
+                          {kind !== 'present' && <span className="ml-1.5 font-normal text-muted-foreground">{rows.length}</span>}
+                        </th>
+                        <td className="py-2">{add((r) => r.total)}</td>
+                        <td className="py-2">{add((r) => r.collected + r.extras)}</td>
+                        <td className="py-2">{add((r) => r.remaining)}</td>
+                      </tr>
+                    );
+                  })}
+                  {openRow.account.orphaned > 0 && (
+                    <tr>
+                      <th scope="row" className="py-2 text-left font-medium">Other orders</th>
+                      <td className="py-2">{formatINR(openRow.account.orphaned)}</td>
+                      <td className="py-2">{formatINR(openRow.account.orphaned)}</td>
+                      <td className="py-2">{formatINR(0)}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              {openRow.account.rows.some((r) => !r.accepted && !r.declined && r.cost > 0) && (
+                <p className="mt-2 text-[13px] text-muted-foreground">
+                  Includes{' '}
+                  {formatINR(openRow.account.rows.reduce((sum, r) => sum + (!r.accepted && !r.declined ? r.cost : 0), 0))} the client
+                  has not accepted yet.
+                </p>
+              )}
+              {openRow.account.rows.some((r) => r.extras + r.extrasDue > 0) && (
+                <p className="mt-2 text-[13px] text-muted-foreground">
+                  Total includes extras charged on top of the price, such as shoot add-ons and extra revisions.
+                </p>
+              )}
+
+              <h3 className="mb-3 mt-8 text-[15px] font-semibold">Projects and orders</h3>
+              <ul className="divide-y border-y">
+                {openRow.account.rows.map((row) => (
+                  <li key={row.id || 'original'} className="py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        {row.href ? (
+                          <Link href={row.href} className="font-medium underline underline-offset-4">
+                            {row.title}
+                          </Link>
+                        ) : (
+                          <p className="font-medium">{row.title}</p>
+                        )}
+                        <p className="text-[13px] text-muted-foreground">{row.detail}</p>
+                      </div>
+                      {row.stage && <StageTrack stage={row.stage} />}
+                    </div>
+                    <p className="mt-2 text-[13px] tabular-nums text-muted-foreground">
+                      {row.cost > 0 ? formatINR(row.cost) : 'Not priced'}, {formatINR(row.collected)} collected
+                      {row.extras > 0 && `, ${formatINR(row.extras)} extras paid`}
+                      {row.extrasDue > 0 && `, ${formatINR(row.extrasDue)} extras not paid`},{' '}
+                      <span className={row.remaining > 0 ? 'font-medium text-foreground' : ''}>
+                        {row.declined
+                          ? 'declined, not counted'
+                          : row.total > 0 && row.remaining === 0
+                          ? 'fully paid'
+                          : `${formatINR(row.remaining)} remaining`}
+                        {!row.accepted && !row.declined && ', not accepted yet'}
+                      </span>
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              {openRow.account.orphaned > 0 && (
+                <p className="mt-2 text-[13px] text-muted-foreground">
+                  Other orders: {formatINR(openRow.account.orphaned)} received for an order that was deleted or that another rep
+                  looks after.
+                </p>
               )}
               <h3 className="mb-3 mt-8 text-[15px] font-semibold">Contact</h3>
               <dl className="grid grid-cols-[7rem_1fr] gap-y-2">
@@ -613,40 +745,11 @@ export default function ClientsPage() {
                 <dt className="text-muted-foreground">Sales rep</dt>
                 <dd>{paymentHistoryClient.assignedTo || 'Not set'}</dd>
               </dl>
-              <h3 className="mb-3 mt-8 text-[15px] font-semibold">Repeat sales</h3>
-              {openSales.length === 0 ? (
-                <p className="text-muted-foreground">Nothing sold to this client since their first project.</p>
-              ) : (
-                <ul className="divide-y border-y">
-                  {openSales.map((e) => (
-                    <li key={e._id}>
-                      <Link
-                        href={`/repeat-sales?stage=${repeatSaleStage(e)}`}
-                        className="flex items-center justify-between gap-3 py-3 transition-colors hover:bg-accent/60"
-                      >
-                        <span className="min-w-0">
-                          <span className="block font-medium">{e.services.join(', ')}</span>
-                          <span className="block text-[13px] text-muted-foreground">
-                            {SALE_TYPES[e.type].label}, {formatINR(e.cost)}
-                          </span>
-                        </span>
-                        <UpsellStatusBadge status={e.status} />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
               <h3 className="mb-3 mt-8 text-[15px] font-semibold">Payments</h3>
-              {loadingClientPayments ? (
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              ) : (
-                <PaymentHistory
-                  payments={clientPayments}
-                  cost={Number(paymentHistoryClient.cost || 0)}
-                  saleTypeById={new Map(ucxEntries.map((e) => [String(e._id), e.type]))}
-                  ignoreRepeatSales
-                />
-              )}
+              <PaymentHistory
+                payments={paymentsByLead.get(openRow.id) ?? []}
+                saleTypeById={new Map(ucxEntries.map((e) => [String(e._id), e.type]))}
+              />
             </>
           )}
         </SheetContent>
@@ -798,14 +901,6 @@ export default function ClientsPage() {
           </form>
         </SheetContent>
       </Sheet>
-
-      <UpsellCrossSellModal
-        open={ucxModalOpen}
-        onOpenChange={setUcxModalOpen}
-        client={selectedUcxClient}
-        salesMembers={usersList.map(u => u.name)}
-        onSuccess={fetchUpsells}
-      />
 
       <ClientProfileModal
         open={profileModalOpen}

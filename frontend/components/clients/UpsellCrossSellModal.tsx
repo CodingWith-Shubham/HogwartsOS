@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -15,37 +15,41 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader2 } from 'lucide-react';
+import { formatDate } from '@/lib/formatter';
 import { SALE_TYPES, type SaleType } from '@/lib/stages';
+import type { UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellPipeline';
+import { serviceLabel } from '@/components/pipeline/stageDialogShared';
 import { authFetch } from '@/lib/auth-fetch';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import type { Lead } from '@/lib/sheets/types';
 
-/**
- * Services offered for upsell / cross-sell deals (multi-select).
- * Aligned with the studio's deliverables vocabulary used elsewhere in the app.
- */
-export const UPSELL_SERVICE_OPTIONS = [
-  'Podcast',
-  'Reel',
-  'Thumbnail',
-  'Teaser',
-  'Long Format Video',
-  'Short Format Video',
-  'Brand Film',
-  'Product Video',
-  'Event Coverage',
-  'Podcast Editing',
-  'Reel Editing',
-  'Social Media Design',
-];
+interface EarlierWork {
+  /** `<linkedType>:<linkedId>`, as the backend stores it. */
+  value: string;
+  label: string;
+}
 
-/** Mirrors backend EDITING_ONLY_MARKERS — services with no shoot stage. */
-const EDITING_ONLY_MARKERS = ['thumbnail', 'editing', 'edit', 'social media', 'design'];
-
-export const detectEditingOnly = (services: string[]): boolean =>
-  services.length > 0 &&
-  services.every((s) => EDITING_ONLY_MARKERS.some((m) => s.trim().toLowerCase().includes(m)));
+/** Everything already made for a client: the first project, each shoot, and each repeat sale. */
+function earlierWorkOf(client: Lead, shoots: any[], sales: UpsellCrossSellEntry[]): EarlierWork[] {
+  const mine = sales.filter((s) => s.clientLeadId === client.leadId);
+  const saleName = (s: UpsellCrossSellEntry) => s.episodeName || serviceLabel(s.services.join(', ')) || SALE_TYPES[s.type].label;
+  return [
+    { value: `original:${client.leadId}`, label: `First project${client.servicePitched ? `, ${client.servicePitched}` : ''}` },
+    ...shoots
+      .filter((s) => s.leadId === client.leadId && s.shootDate && !['cancelled', 'conflict'].includes(s.bookingStatus ?? ''))
+      .sort((a, b) => String(b.shootDate).localeCompare(String(a.shootDate)))
+      .map((s) => {
+        const sale = mine.find((m) => m._id === s.upsellCrossSellId);
+        const name = sale ? saleName(sale) : s.serviceName || client.servicePitched || 'Shoot';
+        return { value: `shoot:${s.shootId}`, label: `${name}, shot ${formatDate(s.shootDate)}` };
+      }),
+    ...mine.map((s) => ({
+      value: `sale:${s._id}`,
+      label: `${saleName(s)}${s.createdAt ? `, sold ${formatDate(s.createdAt)}` : ''}`,
+    })),
+  ];
+}
 
 interface UpsellCrossSellModalProps {
   open: boolean;
@@ -54,26 +58,52 @@ interface UpsellCrossSellModalProps {
   client: Lead | null;
   clients?: Lead[];
   salesMembers: string[];
-  onSuccess: () => void;
+  /** The type to start on, usually the tab it was opened from. */
+  initialType?: SaleType;
+  /** Receives the new sale, so the caller can open it. */
+  onSuccess: (entry: UpsellCrossSellEntry) => void;
 }
 
-export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, clients = [], salesMembers, onSuccess }: UpsellCrossSellModalProps) {
-  const [type, setType] = useState<SaleType>('upsell');
+export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, clients = [], salesMembers, initialType = 'newsale', onSuccess }: UpsellCrossSellModalProps) {
+  const [type, setType] = useState<SaleType>(initialType);
+  // Only a new sale stands on its own. The other two are always sold on top of earlier work.
+  const addsToWork = type !== 'newsale';
   const [clientId, setClientId] = useState('');
   const client = fixedClient ?? clients.find((c) => c.leadId === clientId) ?? null;
-  const [services, setServices] = useState<string[]>([]);
   const [assignedTo, setAssignedTo] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const toggleService = (service: string) => {
-    setServices((prev) => prev.includes(service) ? prev.filter((s) => s !== service) : [...prev, service]);
-  };
+  const [work, setWork] = useState<EarlierWork[] | null>(null);
+  const [linkedTo, setLinkedTo] = useState('');
+
+  useEffect(() => {
+    if (open) setType(initialType);
+  }, [open, initialType]);
+
+  const selectedClientId = client?.leadId;
+  useEffect(() => {
+    if (!open || !client) return;
+    let current = true;
+    setWork(null);
+    setLinkedTo('');
+    const list = (url: string, pick: (data: any) => any[]) =>
+      authFetch(url, { cache: 'no-store' })
+        .then(async (res) => (res.ok ? pick(await res.json()) : []))
+        .catch(() => []);
+    Promise.all([
+      list(`/api/shoots?leadId=${encodeURIComponent(client.leadId)}`, (d) => d.shoots ?? []),
+      list(`/api/upsell-crosssell?clientLeadId=${encodeURIComponent(client.leadId)}`, (d) => d.data?.entries ?? []),
+    ]).then(([shoots, sales]) => current && setWork(earlierWorkOf(client, shoots, sales)));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when another client is picked
+  }, [open, selectedClientId]);
 
   const resetForm = () => {
-    setServices([]);
     setAssignedTo('');
     setClientId('');
-    setType('upsell');
+    setLinkedTo('');
   };
 
   const handleOpenChange = (next: boolean) => {
@@ -84,12 +114,14 @@ export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!client) return;
-    if (services.length === 0) {
-      toast.error('Select at least one service');
+    if (addsToWork && !linkedTo) {
+      toast.error('Choose the project or episode this belongs to');
       return;
     }
     setSubmitting(true);
 
+    const linked = addsToWork ? work?.find((w) => w.value === linkedTo) : undefined;
+    const separator = linkedTo.indexOf(':');
     const formData = new FormData(e.currentTarget);
     const cost = formData.get('cost') as string;
     const notes = formData.get('notes') as string;
@@ -102,10 +134,16 @@ export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, 
           clientId: client.leadId,
           clientLeadId: client.leadId,
           type,
-          services,
           cost: Number(cost || 0),
           assignedTo,
           notes,
+          ...(linked
+            ? {
+                linkedType: linkedTo.slice(0, separator),
+                linkedId: linkedTo.slice(separator + 1),
+                linkedLabel: linked.label,
+              }
+            : {}),
           reachout_done: 'yes',
         }),
       });
@@ -117,7 +155,7 @@ export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, 
 
       toast.success(`${SALE_TYPES[type].label} created for ${client.name}`);
       handleOpenChange(false);
-      onSuccess();
+      onSuccess(payload.data?.entry);
     } catch (error) {
       console.error(error);
       toast.error(error instanceof Error ? error.message : 'The sale could not be created');
@@ -130,9 +168,9 @@ export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, 
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md overflow-y-auto max-h-[90vh]">
         <DialogHeader>
-          <DialogTitle>{fixedClient ? `New sale to ${fixedClient.name}` : 'New sale'}</DialogTitle>
+          <DialogTitle>{fixedClient ? `Add a sale for ${fixedClient.name}` : 'Add a sale'}</DialogTitle>
           <DialogDescription>
-            It follows the same steps as a new lead. The client&apos;s earlier projects stay as they are.
+            You choose the services when you send the proposal. The client&apos;s earlier projects stay as they are.
           </DialogDescription>
         </DialogHeader>
 
@@ -171,39 +209,34 @@ export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, 
                   <span>
                     <span className="block font-medium">{SALE_TYPES[t].label}</span>
                     <span className="block text-[13px] text-muted-foreground">{SALE_TYPES[t].description}</span>
+                    {type === t && (
+                      <span className="mt-1 block text-[13px] text-muted-foreground">For example: {SALE_TYPES[t].example}</span>
+                    )}
                   </span>
                 </label>
               ))}
             </div>
           </fieldset>
 
-          {/* Multi-select services */}
-          <div className="space-y-2">
-            <Label>
-              Services
-            </Label>
-            <div className="flex flex-wrap gap-2">
-              {UPSELL_SERVICE_OPTIONS.map((service) => {
-                const selected = services.includes(service);
-                return (
-                  <button
-                    key={service}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleService(service)}
-                    className={cn(
-                      'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                        selected
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-input text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    {service}
-                  </button>
-                );
-              })}
+          {client && addsToWork && (
+            <div className="space-y-2">
+              <Label htmlFor="linkedTo">
+                Which project or episode is it added to?
+              </Label>
+              <Select value={linkedTo} onValueChange={setLinkedTo} disabled={!work}>
+                <SelectTrigger id="linkedTo">
+                  <SelectValue placeholder={work ? 'Choose a project or episode' : 'Loading their projects'} />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  {(work ?? []).map((w) => (
+                    <SelectItem key={w.value} value={w.value}>
+                      {w.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-                      </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="assignTo">Sales rep</Label>
@@ -235,7 +268,7 @@ export function UpsellCrossSellModal({ open, onOpenChange, client: fixedClient, 
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting || !client || !assignedTo || services.length === 0}>
+            <Button type="submit" disabled={submitting || !client || !assignedTo || (addsToWork && !linkedTo)}>
               {submitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

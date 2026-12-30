@@ -3,13 +3,23 @@
 import { useState, useEffect, useCallback } from 'react';
 import { authFetch } from '@/lib/auth-fetch';
 
+export const EXPENSE_CATEGORIES = ['Salary', 'Travel', 'Equipment', 'Software', 'Office', 'Marketing', 'Contractors', 'Other'];
+
+export type Recurrence = 'one-time' | 'weekly' | 'monthly' | 'yearly';
+
 export interface Expense {
   _id: string;
   id: string;
   amount: number;
   category: string;
   description: string;
+  /** For a recurring expense, the first time it is due. */
   date: string;
+  recurrence?: Recurrence;
+  endDate?: string | null;
+  /** How often it fell due in the chosen period, and what that came to. */
+  timesDue?: number;
+  periodTotal?: number;
   recordedBy: string;
   createdAt: string;
   updatedAt: string;

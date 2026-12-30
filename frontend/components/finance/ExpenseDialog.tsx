@@ -6,9 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Expense } from '@/lib/hooks/use-expenses';
-
-const EXPENSE_CATEGORIES = ['Travel', 'Equipment', 'Software', 'Office', 'Marketing', 'Contractors', 'Other'];
+import { FilterChips } from '@/components/shared/FilterChips';
+import { EXPENSE_CATEGORIES, type Expense, type Recurrence } from '@/lib/hooks/use-expenses';
+import { toast } from 'sonner';
 
 interface ExpenseDialogProps {
   open: boolean;
@@ -24,7 +24,10 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
     category: 'Other',
     description: '',
     date: new Date().toISOString().split('T')[0],
+    recurrence: 'one-time' as Recurrence,
+    endDate: '',
   });
+  const recurring = formData.recurrence !== 'one-time';
 
   useEffect(() => {
     if (open) {
@@ -34,6 +37,8 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
           category: expense.category,
           description: expense.description || '',
           date: expense.date ? new Date(expense.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+          recurrence: expense.recurrence ?? 'one-time',
+          endDate: expense.endDate ? new Date(expense.endDate).toISOString().split('T')[0] : '',
         });
       } else {
         setFormData({
@@ -41,6 +46,8 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
           category: 'Other',
           description: '',
           date: new Date().toISOString().split('T')[0],
+          recurrence: 'one-time',
+          endDate: '',
         });
       }
     }
@@ -55,10 +62,12 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
         category: formData.category,
         description: formData.description,
         date: new Date(formData.date).toISOString(),
+        recurrence: formData.recurrence,
+        endDate: recurring && formData.endDate ? new Date(formData.endDate).toISOString() : null,
       });
       onOpenChange(false);
     } catch (error) {
-      console.error(error);
+      toast.error('The expense was not saved', { description: error instanceof Error ? error.message : undefined });
     } finally {
       setLoading(false);
     }
@@ -98,7 +107,29 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="date">Date</Label>
+              <span className="text-sm font-medium">How often</span>
+              <FilterChips
+                label="How often"
+                options={[
+                  { value: 'one-time', label: 'One-time' },
+                  { value: 'recurring', label: 'Recurring' },
+                ]}
+                value={recurring ? 'recurring' : 'one-time'}
+                onChange={(v) => setFormData({ ...formData, recurrence: v === 'recurring' ? 'monthly' : 'one-time' })}
+              />
+              {recurring && (
+                <Select value={formData.recurrence} onValueChange={(v) => setFormData({ ...formData, recurrence: v as Recurrence })}>
+                  <SelectTrigger aria-label="Repeats"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="weekly">Weekly</SelectItem>
+                    <SelectItem value="monthly">Monthly</SelectItem>
+                    <SelectItem value="yearly">Yearly</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="date">{recurring ? 'First due on' : 'Date'}</Label>
               <Input
                 id="date"
                 type="date"
@@ -107,6 +138,23 @@ export function ExpenseDialog({ open, onOpenChange, expense, onSave }: ExpenseDi
                 onChange={(e) => setFormData({ ...formData, date: e.target.value })}
               />
             </div>
+            {recurring && (
+              <div className="grid gap-2">
+                <Label htmlFor="endDate">Ends on (optional)</Label>
+                <Input
+                  id="endDate"
+                  type="date"
+                  min={formData.date}
+                  value={formData.endDate}
+                  onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
+                />
+                {expense && (
+                  <p className="text-[13px] text-muted-foreground">
+                    A new amount changes past months too. To keep them, end this one and add another.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="grid gap-2">
               <Label htmlFor="description">Description (optional)</Label>
               <Input

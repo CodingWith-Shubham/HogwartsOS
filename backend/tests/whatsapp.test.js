@@ -1,0 +1,273 @@
+// Runs the real app on an in-memory database. AiSensy and Claude are replaced, so nothing is sent.
+// Run: node tests/whatsapp.test.js
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
+import webpush from "web-push";
+
+const vapid = webpush.generateVAPIDKeys();
+Object.assign(process.env, {
+    MONGO_URI: "", ACCESS_TOKEN_SECRET: "test", N8N_SECRET: "n8n-test", EMAIL_USER: "", EMAIL_PASS: "",
+    VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_KEY: vapid.privateKey,
+    AISENSY_PROJECT_ID: "p1", AISENSY_API_PASSWORD: "pwd", AISENSY_WEBHOOK_SECRET: "shh",
+    AISENSY_API_BASE: "https://aisensy.test", ANTHROPIC_API_KEY: "test"
+});
+
+// Every call that leaves this machine lands here.
+const realFetch = globalThis.fetch;
+const outbox = [];
+let refuse = false;
+const TEMPLATES = [{ name: "shoot_reminder", status: "APPROVED", type: "TEXT", language: "English", text: "Hi {{1}}, shoot on {{2}} at {{3}}", total_parameters: 3 }];
+globalThis.fetch = async (url, options) => {
+    if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, options);
+    if (!String(url).startsWith("https://aisensy.test/p1/")) throw new Error(`Unexpected call to ${url}`);
+    if (String(url).includes("wa_template")) return Response.json(TEMPLATES);
+    if (refuse) return Response.json({ message: "No credits" }, { status: 402 });
+    outbox.push(JSON.parse(options.body));
+    return Response.json({ messages: [{ id: `out-${outbox.length}` }] });
+};
+
+const db = await MongoMemoryServer.create();
+await mongoose.connect(db.getUri());
+const { default: app } = await import("../src/app.js");
+const { User } = await import("../src/models/user.models.js");
+const { Client } = await import("../src/models/client.models.js");
+const { Payment } = await import("../src/models/payment.models.js");
+const { Shoot } = await import("../src/models/shoot.models.js");
+const { WhatsappConversation, WhatsappMessage, WhatsappSettings } = await import("../src/models/whatsapp.models.js");
+const { normalizePhone } = await import("../src/services/aisensy.service.js");
+const { answerWithAi, receiveMessage } = await import("../src/services/whatsapp.service.js");
+const { dueReminders, runAutomaticReminders } = await import("../src/services/whatsappReminders.service.js");
+const { readAnswer } = await import("../src/services/whatsappAi.service.js");
+const { addDays, today } = await import("../src/utils/dates.js");
+await Promise.all(mongoose.modelNames().map((n) => mongoose.model(n).init()));
+
+const server = app.listen(0, "127.0.0.1");
+await new Promise((r) => server.once("listening", r));
+const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+
+const tokenFor = async (name, role) => {
+    const _id = new mongoose.Types.ObjectId();
+    await User.collection.insertOne({ _id, name, username: name.toLowerCase(), email: `${name.toLowerCase()}@example.test`, role });
+    return jwt.sign({ _id }, process.env.ACCESS_TOKEN_SECRET);
+};
+const manager = await tokenFor("Mira", "manager");
+const sales = await tokenFor("Sam", "sales");
+const editor = await tokenFor("Ed", "editor");
+const api = async (token, path, method = "GET", body) => {
+    const res = await fetch(`${base}/${path}`, {
+        method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body)
+    });
+    const json = await res.json();
+    return { status: res.status, message: json.message, data: json.data };
+};
+const hook = async (body, secret = "shh") => {
+    const raw = JSON.stringify(body);
+    return (await fetch(`${base}/whatsapp/webhook`, {
+        method: "POST", body: raw,
+        headers: { "Content-Type": "application/json", "X-AiSensy-Signature": createHmac("sha256", secret).update(raw).digest("hex") }
+    })).status;
+};
+const meta = (id, from, body, at = Date.now()) => ({
+    object: "whatsapp_business_account",
+    entry: [{ changes: [{ field: "messages", value: {
+        contacts: [{ wa_id: from, profile: { name: "Nisha" } }],
+        messages: [{ id, from, type: "text", text: { body }, timestamp: String(Math.floor(at / 1000)) }]
+    } }] }]
+});
+const incoming = (id, phone, text, extra = {}) => ({ externalId: id, phone, name: "New", from: "client", type: "text", text, mediaId: "", mediaUrl: "", at: new Date(), ...extra });
+const NO_TIMER = { aiWaitMs: 10_000_000 };
+const conv = (phone) => WhatsappConversation.findOne({ phone });
+
+const tests = {
+    "phone numbers are tidied": () => {
+        ["98765 43210", "09876543210", "+91 98765-43210", "919876543210"].forEach((v) => assert.equal(normalizePhone(v), "919876543210"));
+        assert.equal(normalizePhone("n/a"), "");
+    },
+    "a webhook with a wrong signature is refused": async () => {
+        assert.equal(await hook(meta("x", "919000000001", "hi"), "wrong"), 401);
+        assert.equal(await WhatsappMessage.countDocuments(), 0);
+    },
+    "a message is stored once, also when delivered twice, and finds its client": async () => {
+        await Client.create({ leadId: "L1", name: "Asha", phoneNumber: "+91 90000 00001", assignedTo: "Sam", date: "01/01/2026" });
+        await Client.create({ leadId: "L2", name: "Bela", phoneNumber: "9000000002", assignedTo: "Other", date: "01/01/2026" });
+        assert.equal(await hook(meta("in-1", "919000000001", "hello")), 200);
+        assert.equal(await hook(meta("in-1", "919000000001", "hello")), 200);
+        const c = await conv("919000000001");
+        assert.equal(c.leadId, "L1");
+        assert.equal(c.unread, 1);
+        assert.equal(await WhatsappMessage.countDocuments({ conversationId: c._id }), 1);
+    },
+    "AiSensy's own message format is read as well": async () => {
+        assert.equal(await hook({ topic: "message", data: { message: { id: "p-1", phone_number: "919000000002", sender: "USER", message_type: "TEXT", message_content: { text: "price?" }, sent_at: Date.now() } } }), 200);
+        assert.equal((await conv("919000000002")).lastText, "price?");
+    },
+    "sales see their own clients only, editors nothing": async () => {
+        assert.deepEqual((await api(sales, "whatsapp/conversations")).data.conversations.map((c) => c.leadId), ["L1"]);
+        assert.equal((await api(manager, "whatsapp/conversations")).data.conversations.length, 2);
+        assert.equal((await api(sales, `whatsapp/conversations/${(await conv("919000000002"))._id}/messages`)).status, 403);
+        assert.equal((await api(editor, "whatsapp/conversations")).status, 403);
+        assert.equal((await api(sales, "whatsapp/settings", "PUT", {})).status, 403);
+    },
+    "a reply goes out and its status only moves forward": async () => {
+        const c = await conv("919000000001");
+        assert.equal((await api(sales, `whatsapp/conversations/${c._id}/messages`, "POST", { text: "Hi Asha" })).status, 201);
+        assert.equal(outbox.at(-1).to, "919000000001");
+        const status = (s) => hook({ entry: [{ changes: [{ value: { statuses: [{ id: "out-1", status: s }] } }] }] });
+        await status("read");
+        await status("delivered");
+        assert.equal((await WhatsappMessage.findOne({ externalId: "out-1" })).status, "read");
+        assert.equal((await conv("919000000001")).unread, 0);
+    },
+    "after 24 hours only a template can be sent": async () => {
+        const c = await conv("919000000001");
+        await WhatsappConversation.updateOne({ _id: c._id }, { lastInboundAt: new Date(Date.now() - 25 * 3600e3) });
+        const path = `whatsapp/conversations/${c._id}/messages`;
+        const before = outbox.length;
+        assert.equal((await api(manager, path, "POST", { text: "late" })).status, 409);
+        assert.equal((await api(manager, path, "POST", { template: { name: "shoot_reminder", params: ["a"] } })).status, 400);
+        assert.equal(outbox.length, before);
+        assert.equal((await api(manager, path, "POST", { template: { name: "shoot_reminder", params: ["Asha", "1 May", "10:00"] } })).status, 201);
+        assert.equal(outbox.at(-1).template.components[0].parameters.length, 3);
+    },
+    "a refused message stays visible with the reason": async () => {
+        const c = await conv("919000000002");
+        refuse = true;
+        const res = await api(manager, `whatsapp/conversations/${c._id}/messages`, "POST", { text: "hello" });
+        refuse = false;
+        assert.equal(res.status, 502);
+        assert.equal((await WhatsappMessage.findOne({ conversationId: c._id, status: "failed" })).error, "No credits");
+    },
+    "AI replies are off until switched on, and need facts": async () => {
+        await receiveMessage(incoming("n-0", "919000000010", "hi"), NO_TIMER);
+        assert.equal((await conv("919000000010")).mode, "staff");
+        assert.equal((await api(manager, "whatsapp/settings", "PUT", { aiEnabled: true })).status, 400);
+        assert.equal((await api(manager, "whatsapp/settings", "PUT", { aiEnabled: true, aiFacts: "Open 10 to 7" })).status, 200);
+    },
+    "AI answers a new enquiry, never an existing number": async () => {
+        await receiveMessage(incoming("n-1", "919000000011", "hi"), NO_TIMER);
+        await receiveMessage(incoming("n-2", "919000000010", "again"), NO_TIMER);
+        assert.equal((await conv("919000000010")).mode, "staff");
+        const c = await conv("919000000011");
+        assert.equal(c.mode, "ai");
+        const m = await WhatsappMessage.findOne({ externalId: "n-1" });
+        const before = outbox.length;
+        const draft = async () => ({ reply: "What would you like to record?", handOver: false, reason: "" });
+        await Promise.all([answerWithAi(c._id, m._id, draft), answerWithAi(c._id, m._id, draft)]);
+        assert.equal(outbox.length, before + 1);
+    },
+    "AI leaves a lead with a proposal to the team, and an old message keeps its time": async () => {
+        await Client.create({ leadId: "L3", name: "Chet", phoneNumber: "9000000030", proposalSent: true, date: "01/01/2026" });
+        const at = new Date(Date.now() - 30 * 3600e3);
+        await receiveMessage(incoming("k-1", "919000000030", "hi", { at }), NO_TIMER);
+        const c = await conv("919000000030");
+        assert.equal(c.mode, "staff");
+        assert.equal(c.lastMessageAt.getTime(), at.getTime());
+    },
+    "AI answers only the newest of several messages": async () => {
+        const c = await conv("919000000011");
+        const first = await receiveMessage(incoming("n-3", c.phone, "a podcast"), NO_TIMER);
+        await new Promise((r) => setTimeout(r, 5));
+        await receiveMessage(incoming("n-4", c.phone, "4 episodes"), NO_TIMER);
+        const before = outbox.length;
+        await answerWithAi(c._id, first._id, async () => ({ reply: "x", handOver: false, reason: "" }));
+        assert.equal(outbox.length, before);
+    },
+    "AI stays silent when a colleague steps in while it is thinking": async () => {
+        const c = await conv("919000000011");
+        const m = await WhatsappMessage.findOne({ externalId: "n-4" });
+        const before = outbox.length;
+        await answerWithAi(c._id, m._id, async () => {
+            await api(manager, `whatsapp/conversations/${c._id}/take-over`, "POST", {});
+            return { reply: "too late", handOver: false, reason: "" };
+        });
+        assert.equal(outbox.length, before);
+        assert.equal((await conv(c.phone)).mode, "staff");
+    },
+    "AI hands over on request, on an error, on a refusal and at its limit": async () => {
+        const run = async (n, draft, set = {}) => {
+            const m = await receiveMessage(incoming(`h-${n}`, `91900000002${n}`, "hi"), NO_TIMER);
+            await WhatsappConversation.updateOne({ _id: m.conversationId }, set);
+            await answerWithAi(m.conversationId, m._id, draft);
+            return WhatsappConversation.findById(m.conversationId);
+        };
+        const asked = await run(1, async () => ({ reply: "A colleague will continue here.", handOver: true, reason: "Asked for a price" }));
+        assert.deepEqual([asked.mode, asked.handoverReason, asked.unread], ["staff", "Asked for a price", 1]);
+        assert.equal((await run(2, async () => { throw new Error("down"); })).mode, "staff");
+        assert.equal((await run(3, async () => assert.fail("must not be called"), { aiReplies: 6 })).mode, "staff");
+        assert.deepEqual(readAnswer({ stop_reason: "refusal", content: [] }).handOver, true);
+        assert.deepEqual(readAnswer({ stop_reason: "end_turn", content: [{ type: "text", text: "{bad" }] }).handOver, true);
+    },
+    "reminders are found, sent once, and automatic only when switched on": async () => {
+        const day = today();
+        await Shoot.collection.insertMany([
+            { shootId: "S1", leadId: "L1", clientName: "Asha", shootDate: addDays(day, 1), shootStartTime: "10:00", bookingStatus: "confirmed" },
+            { shootId: "S2", leadId: "L1", clientName: "Asha", shootDate: addDays(day, 1), bookingStatus: "tentative" },
+            { shootId: "S3", leadId: "L2", clientName: "Bela", shootDate: addDays(day, 1), shootStartTime: "11:00", bookingStatus: "confirmed" }
+        ]);
+        await Payment.collection.insertMany([
+            { paymentId: "P1", leadId: "L1", amount: 5000, paymentStatus: "Pending", paymentLinkSentAt: `${addDays(day, -3)}T10:00:00Z` },
+            { paymentId: "P2", leadId: "L1", amount: 5000, paymentStatus: "Payment Verified", paymentLinkSentAt: `${addDays(day, -3)}T10:00:00Z` }
+        ]);
+        assert.deepEqual((await dueReminders()).map((r) => r.key).sort(), ["payment:P1", `shoot:S1:${addDays(day, 1)}`, `shoot:S3:${addDays(day, 1)}`]);
+        assert.equal((await api(sales, "whatsapp/reminders")).data.reminders.length, 2);
+        const noon = new Date(`${day}T06:30:00Z`);
+        assert.equal(await runAutomaticReminders(noon), 0);
+        assert.equal((await api(manager, "whatsapp/reminders", "POST", { key: "payment:P1" })).status, 400);
+        assert.equal((await api(manager, "whatsapp/reminders", "POST", { key: "payment:P1", manual: true })).status, 200);
+        await api(manager, "whatsapp/settings", "PUT", { reminders: { shoot: { template: "shoot_reminder", language: "en", auto: true } } });
+        assert.equal(await runAutomaticReminders(new Date(`${day}T20:00:00Z`)), 0);
+        const counts = await Promise.all([runAutomaticReminders(noon), runAutomaticReminders(noon)]);
+        assert.equal(counts[0] + counts[1], 2);
+        assert.equal((await dueReminders()).length, 0);
+    },
+    "payment needs proof before a person can verify it": async () => {
+        await Payment.create({ paymentId: "P9", leadId: "L1", amount: 100, paymentStatus: "Pending" });
+        assert.equal((await api(sales, "payments/P9/verify", "PUT", { paymentStatus: "Payment Verified" })).status, 400);
+        assert.notEqual((await Payment.findOne({ paymentId: "P9" })).paymentStatus, "Payment Verified");
+        const ok = await api(sales, "payments/P9/verify", "PUT", { paymentStatus: "Payment Verified", screenshotUrl: "/x.png" });
+        assert.equal(ok.status, 200, ok.message);
+    },
+    "a tentative hold does not move the lead, and finance is for managers": async () => {
+        const before = (await Client.findOne({ leadId: "L2" })).status;
+        const res = await api(sales, "shoots", "POST", {
+            shootId: "S9", leadId: "L2", clientName: "Bela", contactNum: "9000000002", email: "b@example.test",
+            shootDate: addDays(today(), 9), shootStartTime: "10:00", shootEndTime: "12:00", studioRoom: "Studio 1", bookingStatus: "tentative"
+        });
+        assert.equal(res.status, 201, res.message);
+        assert.equal((await Client.findOne({ leadId: "L2" })).status, before);
+        assert.equal((await api(sales, "finance/overview")).status, 403);
+        const overview = await api(manager, "finance/overview");
+        assert.equal(overview.status, 200, overview.message);
+    },
+    "extras move to a rescheduled booking once": async () => {
+        await Shoot.updateOne({ shootId: "S9" }, { $set: { additionalCost: 700, addonHasAddons: "yes", bookingStatus: "cancelled" } });
+        await api(sales, "shoots", "POST", {
+            shootId: "S10", leadId: "L2", clientName: "Bela", contactNum: "9000000002", email: "b@example.test",
+            shootDate: addDays(today(), 10), shootStartTime: "10:00", shootEndTime: "12:00", studioRoom: "Studio 1", bookingStatus: "tentative"
+        });
+        const payments = await Payment.countDocuments();
+        const res = await api(sales, "shoots/S10", "PUT", { carryExtrasFrom: "S9" });
+        assert.equal(res.status, 200, res.message);
+        assert.equal(Number((await Shoot.findOne({ shootId: "S10" })).additionalCost), 700);
+        assert.equal((await Shoot.findOne({ shootId: "S9" })).addonHasAddons, "no");
+        assert.equal(await Payment.countDocuments(), payments);
+    }
+};
+
+let failed = 0;
+for (const [name, test] of Object.entries(tests)) {
+    try {
+        await test();
+        console.log(`PASS ${name}`);
+    } catch (error) {
+        failed += 1;
+        console.error(`FAIL ${name}\n`, error);
+    }
+}
+server.close();
+await mongoose.disconnect();
+await db.stop();
+process.exit(failed ? 1 : 0);

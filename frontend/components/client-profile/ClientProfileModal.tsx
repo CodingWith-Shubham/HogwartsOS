@@ -59,6 +59,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { ReferenceFiles } from '@/components/client-profile/ReferenceFiles';
 import { useAuth } from '@/lib/auth-context';
 import { authFetch } from '@/lib/auth-fetch';
 import { toast } from 'sonner';
@@ -120,11 +121,13 @@ export function ClientProfileModal({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const hideContactInfo = userRole === 'shoot' || userRole === 'editor';
-  const [activeTab, setActiveTab] = useState(hideContactInfo ? 'preferences' : 'basic');
+  const [activeTab, setActiveTab] = useState(userRole === 'editor' ? 'editor' : hideContactInfo ? 'preferences' : 'basic');
 
   // Resolved profile ID (for when we load an existing profile via duplicate check)
   const [resolvedProfileId, setResolvedProfileId] = useState<string | null>(null);
   const effectiveProfileId = profileId || resolvedProfileId;
+  // Files the profile had when it was loaded, so saving keeps ones added meanwhile.
+  const [loadedAttachments, setLoadedAttachments] = useState<string[]>([]);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -216,6 +219,7 @@ export function ClientProfileModal({
       setNotFound(false);
     }
     setResolvedProfileId(null);
+    setLoadedAttachments([]);
     setFormData({
       name: clientInfo?.name || '',
       email: clientInfo?.email || '',
@@ -317,6 +321,7 @@ export function ClientProfileModal({
   };
 
   const populateForm = (p: any, history: any[], prevProjects: any[]) => {
+    setLoadedAttachments(p.attachments || []);
     setFormData({
       name: p.name || '',
       email: p.email || '',
@@ -412,36 +417,6 @@ export function ClientProfileModal({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploadingAttachment(true);
-    const form = new FormData();
-    form.append('attachment', file);
-
-    try {
-      const res = await authFetch('/api/client-profiles/upload-attachment', {
-        method: 'POST',
-        body: form,
-      });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setFormData((prev) => ({
-          ...prev,
-          attachments: [...prev.attachments, data.url],
-        }));
-        toast.success('Attachment uploaded successfully');
-      } else {
-        toast.error(data.error || 'Failed to upload attachment');
-      }
-    } catch (err) {
-      toast.error('An error occurred during upload');
-    } finally {
-      setUploadingAttachment(false);
-    }
-  };
-
   // ─── Client-side validation ───────────────────────────────────────────────
 
   const validateForm = (): string | null => {
@@ -459,6 +434,8 @@ export function ClientProfileModal({
     }
     return null;
   };
+
+  const referenceUrls = Array.from(new Set(formData.referenceLinks.match(/https?:\/\/[^\s,]+/g) ?? []));
 
   // ─── Save Handler ─────────────────────────────────────────────────────────
 
@@ -483,7 +460,7 @@ export function ClientProfileModal({
       const response = await authFetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, attachmentsSeen: loadedAttachments }),
       });
 
       const data = await response.json();
@@ -1110,60 +1087,45 @@ export function ClientProfileModal({
                     placeholder="Requires 24h turnaround for drafts; expects precise timestamps..."
                   />
                 </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-                  <div className="space-y-2">
-                    <Label>Reference Links</Label>
-                    <Textarea
-                      value={formData.referenceLinks}
-                      onChange={(e) => handleChange('referenceLinks', e.target.value)}
-                      disabled={!canEditAllFields}
-                      rows={3}
-                      placeholder="Add reference video links, inspiration channels..."
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label>Attachments</Label>
-                    <div className="flex flex-col gap-2">
-                      <Input
-                        type="file"
-                        onChange={handleFileUpload}
-                        disabled={!canEditAllFields || uploadingAttachment}
-                      />
-                      {uploadingAttachment && <p className="text-xs text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin inline mr-1" /> Uploading...</p>}
-                      {formData.attachments && formData.attachments.length > 0 && (
-                        <div className="mt-2 space-y-1">
-                          {formData.attachments.map((url, i) => (
-                            <div key={i} className="flex items-center justify-between p-2 rounded border border-border bg-muted/20 text-xs">
-                              <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline truncate max-w-[200px]">
-                                {url.split('/').pop()}
-                              </a>
-                              {canEditAllFields && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-6 w-6 p-0 text-danger hover:text-danger"
-                                  onClick={() => setFormData(prev => ({
-                                    ...prev,
-                                    attachments: prev.attachments.filter((_, index) => index !== i)
-                                  }))}
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
               </TabsContent>
 
               {/* SECTION 4: EDITOR PREFERENCES */}
               <TabsContent value="editor" className="space-y-4 pt-4">
+                <Card>
+                  <CardContent className="space-y-4 p-5">
+                    <div className="space-y-2">
+                      <Label>Reference images and videos</Label>
+                      <ReferenceFiles
+                        value={formData.attachments}
+                        readOnly={!canEditAllFields}
+                        onBusyChange={setUploadingAttachment}
+                        upload={(body) => authFetch('/api/client-profiles/upload-attachment', { method: 'POST', body })}
+                        onAdd={(url) => setFormData((prev) => ({ ...prev, attachments: [...prev.attachments, url] }))}
+                        onRemove={(url) => setFormData((prev) => ({ ...prev, attachments: prev.attachments.filter((a) => a !== url) }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="profileReferenceLinks">Reference links</Label>
+                      <Textarea
+                        id="profileReferenceLinks"
+                        value={formData.referenceLinks}
+                        onChange={(e) => handleChange('referenceLinks', e.target.value)}
+                        disabled={!canEditAllFields}
+                        rows={3}
+                        placeholder="One link per line, such as a video or a channel"
+                      />
+                      {referenceUrls.length > 0 && (
+                        <ul className="space-y-1">
+                          {referenceUrls.map((url) => (
+                            <li key={url}>
+                              <a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-[13px] underline underline-offset-4">{url}</a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
                 <Card>
                   <CardContent className="space-y-4 p-5">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1467,7 +1429,7 @@ export function ClientProfileModal({
                 </Button>
 
                 {canEditAllFields && (
-                  <Button type="submit" disabled={saving}>
+                  <Button type="submit" disabled={saving || uploadingAttachment}>
                     {saving ? (
                       <>
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...

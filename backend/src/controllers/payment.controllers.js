@@ -9,6 +9,10 @@ import { asyncHandler } from "../utils/async-handler.js";
 import { sendPushNotification } from "../services/notification.service.js";
 import { User } from "../models/user.models.js";
 import { resolveShootConflicts } from "./shoot.controllers.js";
+import { episodeLabelsBySaleId } from "../utils/episode.js";
+import { isVerifiedPayment } from "../utils/payments.js";
+import { loadOpenExtras } from "../utils/extras.js";
+import { isEditingOnlySale } from "../utils/progress.js";
 
 // --- Editing-only bypass ---
 // Leads pitched "Only editing" skip the shoot flow entirely. Once their payment
@@ -16,23 +20,25 @@ import { resolveShootConflicts } from "./shoot.controllers.js";
 // surfaces directly in the manager dashboard's "Assign Editor" queue.
 const EDITING_ONLY_SERVICE_REGEX = /only[\s-]*editing/i;
 
+const setsOf = (client) =>
+    (client.deliverableSets?.length ? client.deliverableSets : client.deliverable_sets) || [];
+
+/** Position of the stand-alone editing package in the proposal, or -1. */
+const editingSetIndex = (client) =>
+    setsOf(client).findIndex((s) => EDITING_ONLY_SERVICE_REGEX.test(s?.serviceName || ""));
+
 const isEditingOnlyClient = (client) => {
     if (!client) return false;
-    
-    // Check if it has editing
-    if (EDITING_ONLY_SERVICE_REGEX.test(client.serviceNotes || "") ||
-        EDITING_ONLY_SERVICE_REGEX.test(client.servicePitched || "")) return true;
 
-    if (client.services && Array.isArray(client.services)) {
-        if (client.services.some(s => EDITING_ONLY_SERVICE_REGEX.test(s || ''))) return true;
-    }
+    // The proposal decides. Editing sold with a recording sits inside the recording's
+    // set, and must wait for that footage instead of going to an editor on payment.
+    if (setsOf(client).some((s) => s?.serviceName)) return editingSetIndex(client) >= 0;
 
-    const sets = client.deliverableSets?.length ? client.deliverableSets : client.deliverable_sets;
-    if (sets && Array.isArray(sets)) {
-        if (sets.some(s => EDITING_ONLY_SERVICE_REGEX.test(s.serviceName || ''))) return true;
-    }
-
-    return false;
+    const names = [client.serviceNotes, client.servicePitched, ...(client.services || [])]
+        .flatMap((value) => String(value || "").split(","))
+        .map((name) => name.trim())
+        .filter(Boolean);
+    return names.some((name) => EDITING_ONLY_SERVICE_REGEX.test(name));
 };
 
 const MARKETING_SERVICE_REGEX = /only[\s-]*marketing/i;
@@ -56,7 +62,7 @@ const isMarketingClient = (client) => {
 };
 
 const ensureEditingOnlyShoot = async (client, isUpsell = false) => {
-    if (!isEditingOnlyClient(client)) return;
+    if (!isEditingOnlyClient(client) && !(isUpsell && isEditingOnlySale(client))) return;
 
     const leadId = isUpsell ? client.clientLeadId : client.leadId;
     const name = isUpsell ? client.clientName : client.name;
@@ -72,7 +78,8 @@ const ensureEditingOnlyShoot = async (client, isUpsell = false) => {
     if (existingShoot) return; // A virtual shoot already exists
 
     // For main clients, avoid creating a virtual shoot if a *real* shoot already exists
-    if (!isUpsell) {
+    // unless editing was sold as its own package next to it.
+    if (!isUpsell && editingSetIndex(client) < 0) {
         const anyExistingShoot = await Shoot.findOne({ leadId });
         if (anyExistingShoot) return; 
     }
@@ -100,6 +107,7 @@ const ensureEditingOnlyShoot = async (client, isUpsell = false) => {
         // "Footage Ready for Review" list without any shoot-team involvement.
         driveLinkUploaded: true,
         isEditingOnly: true,
+        deliverableSetIndex: Math.max(0, editingSetIndex(client)),
         setName: "",
         upsellCrossSellId: isUpsell ? client._id.toString() : undefined
     });
@@ -165,12 +173,16 @@ const getPayments = asyncHandler(async (req, res) => {
     }
     
     const payments = await Payment.find(filter).sort({ createdAt: -1 });
+    const episodeLabels = await episodeLabelsBySaleId(payments.map(p => p.upsellCrossSellId));
     const formatted = payments.map(p => {
         const obj = p.toObject();
         obj.id = p._id.toString();
+        obj.episodeLabel = episodeLabels.get(p.upsellCrossSellId) || "";
         return obj;
     });
-    return res.status(200).json(new ApiResponse(200, { payments: formatted }, "Payments retrieved successfully"));
+    // Extras asked for and not paid yet, kept apart so nobody mistakes them for a payment.
+    const openExtras = req.query.paymentId ? [] : await loadOpenExtras(req.query.leadId ? { leadId: req.query.leadId } : {});
+    return res.status(200).json(new ApiResponse(200, { payments: formatted, openExtras }, "Payments retrieved successfully"));
 });
 
 const createPayment = asyncHandler(async (req, res) => {
@@ -208,9 +220,10 @@ const createPayment = asyncHandler(async (req, res) => {
     });
 
     // Only update client status for cash payments (immediately verified) or
-    // for payment completion — NOT for online payment link creation.
+    // a payment that arrives already verified — NOT for online payment link creation.
+    // paymentCompleted only says the link is for the full amount, not that it was paid.
     // Online payments remain "Payment Link Sent" until screenshot is uploaded.
-    if (payment.paymentMode === 'Cash' || payment.paymentCompleted) {
+    if (isVerifiedPayment(payment)) {
         const status = payment.paymentCompleted ? "Payment Completed" : "Payment Verified";
         if (payment.upsellCrossSellId) {
             // Upsell/cross-sell cash payment: advance the upsell entry, never the lead.
@@ -263,6 +276,15 @@ const verifyPayment = asyncHandler(async (req, res) => {
             newPaymentStatus = "Screenshot Received";
         } else {
             newPaymentStatus = "Payment Verified"; // fallback for legacy behavior
+        }
+    }
+
+    // A person can only verify a payment that has proof attached. n8n keeps its own flow.
+    if (newPaymentStatus === "Payment Verified" && req.user?._id !== "n8n-system") {
+        const existing = await Payment.findOne({ paymentId });
+        if (!existing) throw new ApiError(404, "Payment record not found");
+        if (!existing.screenshotUrl && !body.screenshotUrl && existing.paymentMode !== "Cash") {
+            throw new ApiError(400, "Upload the payment screenshot before verifying this payment");
         }
     }
 
@@ -329,7 +351,7 @@ const verifyPayment = asyncHandler(async (req, res) => {
         }).catch(console.error);
     } else if (newPaymentStatus === "Payment Verified") {
         clientStatus = payment.paymentCompleted ? "Payment Completed" : "Payment Verified";
-    } else if (body.paymentCompleted || payment.paymentCompleted) {
+    } else if (isVerifiedPayment(payment)) {
         clientStatus = "Payment Completed";
     }
 
@@ -404,8 +426,7 @@ const uploadPaymentScreenshot = asyncHandler(async (req, res) => {
 });
 
 const getPaymentScreenshot = asyncHandler(async (req, res) => {
-  const { filename } = req.params;
-  const filePath = path.resolve(uploadsDir, filename);
+  const filePath = path.resolve(uploadsDir, path.basename(req.params.filename));
   
   if (!fs.existsSync(filePath)) {
     throw new ApiError(404, "Screenshot not found");

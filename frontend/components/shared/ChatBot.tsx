@@ -10,47 +10,54 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
+  /** Not sent back to Aria as part of the conversation. */
+  failed?: boolean;
 };
+
+/** An error whose message is written for the person reading it. */
+class ReplyError extends Error {}
 
 // ─── Markdown renderer ─────────────────────────────────────────────────────
 
 function renderMarkdown(text: string): React.ReactNode[] {
-  const lines = text.split("\n");
   const nodes: React.ReactNode[] = [];
-  let listBuffer: string[] = [];
-  let keyIdx = 0;
+  let items: string[] = [];
+  let ordered = false;
 
   const flushList = () => {
-    if (listBuffer.length > 0) {
-      nodes.push(
-        <ul
-          key={`ul-${keyIdx++}`}
-          className="list-disc list-inside space-y-0.5 my-1"
-        >
-          {listBuffer.map((item, i) => (
-            <li key={i}>{renderInline(item)}</li>
-          ))}
-        </ul>
-      );
-      listBuffer = [];
-    }
+    if (items.length === 0) return;
+    const List = ordered ? "ol" : "ul";
+    nodes.push(
+      <List
+        key={nodes.length}
+        className={`my-1.5 space-y-1 pl-5 first:mt-0 last:mb-0 ${ordered ? "list-decimal" : "list-disc"}`}
+      >
+        {items.map((item, i) => (
+          <li key={i}>{renderInline(item)}</li>
+        ))}
+      </List>
+    );
+    items = [];
   };
 
-  for (const line of lines) {
-    const isBullet = /^[-•*]\s+/.test(line);
-    const isNumbered = /^\d+\.\s+/.test(line);
-    if (isBullet) {
-      listBuffer.push(line.replace(/^[-•*]\s+/, ""));
-    } else if (isNumbered) {
-      listBuffer.push(line.replace(/^\d+\.\s+/, ""));
+  for (const raw of text.split("\n")) {
+    const line = raw.trim().replace(/^#{1,6}\s+/, "");
+    const bullet = line.match(/^[-•*]\s+(.*)/);
+    const numbered = line.match(/^\d+[.)]\s+(.*)/);
+    const item = bullet ?? numbered;
+    if (item) {
+      if (items.length > 0 && ordered !== Boolean(numbered)) flushList();
+      ordered = Boolean(numbered);
+      items.push(item[1]);
     } else {
+      // A blank line between items doesn't end the list.
+      if (!line) continue;
       flushList();
-      if (line.trim() === "") {
-        nodes.push(<br key={`br-${keyIdx++}`} />);
-      } else {
-        nodes.push(<span key={`span-${keyIdx++}`}>{renderInline(line)}</span>);
-        nodes.push(<br key={`br2-${keyIdx++}`} />);
-      }
+      nodes.push(
+        <p key={nodes.length} className="my-1.5 first:mt-0 last:mb-0">
+          {renderInline(line)}
+        </p>
+      );
     }
   }
   flushList();
@@ -69,7 +76,7 @@ function renderInline(text: string): React.ReactNode {
 
 // ─── Typing indicator ───────────────────────────────────────────────────────
 
-function TypingIndicator() {
+function TypingIndicator({ status }: { status: string }) {
   return (
     <div className="flex items-end gap-2">
       <div
@@ -91,6 +98,7 @@ function TypingIndicator() {
               }}
             />
           ))}
+          {status && <span className="ml-2 text-xs text-muted-foreground">{status}</span>}
         </div>
       </div>
     </div>
@@ -99,11 +107,13 @@ function TypingIndicator() {
 
 // ─── Suggested chips ────────────────────────────────────────────────────────
 
-const SUGGESTED = [
-  "Show dashboard summary",
-  "Today's shoots",
-  "Pending payments",
-];
+const SUGGESTED: Record<string, string[]> = {
+  sales: ["My day today", "Who still owes me money?", "Proposals waiting for a reply"],
+  shoot: ["My shoots this week", "Which shoots need footage uploaded?", "My attendance this month"],
+  editor: ["What should I edit first?", "My overdue edits", "My attendance this month"],
+  marketing: ["My open tasks", "My attendance this month", "My leave balance"],
+  default: ["Summary for today", "Today's shoots", "Who still owes us money?"],
+};
 
 // ─── Main component ─────────────────────────────────────────────────────────
 
@@ -113,13 +123,14 @@ export default function ChatBot() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [status, setStatus] = useState("");
   const [hasGreeted, setHasGreeted] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Auto-scroll to bottom
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    messagesEndRef.current?.scrollIntoView({ block: "end" });
   }, [messages, isLoading]);
 
   // Focus input when opened
@@ -136,7 +147,7 @@ export default function ChatBot() {
       const greetingMsg: Message = {
         id: `greeting-${Date.now()}`,
         role: "assistant",
-        content: `Hi ${firstName}! I'm Aria, your CRM assistant for Hogwarts Media.\n\nI can look up clients, payments, shoots, editing tasks, and answer questions about the studio. What can I help you with?`,
+        content: `Hi ${firstName}! I'm Aria, your CRM assistant for Hogwarts Media.\n\nAsk me about anything you can see in the CRM. I look up the live records each time.`,
         timestamp: new Date(),
       };
       setMessages([greetingMsg]);
@@ -160,49 +171,69 @@ export default function ChatBot() {
       setInput("");
       setIsLoading(true);
 
+      const replyId = `assistant-${Date.now()}`;
+      const show = (content: string) =>
+        setMessages((prev) => {
+          const rest = prev.filter((m) => m.id !== replyId);
+          return content ? [...rest, { id: replyId, role: "assistant", content, timestamp: new Date() }] : rest;
+        });
+      const failed = "Aria couldn't be reached. Check your connection and try again.";
+
       try {
         const res = await authFetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            messages: newMessages.map((m) => ({
-              role: m.role,
-              content: m.content,
-            })),
-            userRole: user?.role,
-            userEmail: user?.email,
-            userName: user?.name,
+            messages: newMessages
+              .filter((m) => !m.failed)
+              .slice(-9)
+              .map((m) => ({ role: m.role, content: m.content })),
           }),
         });
 
-        const data = await res.json();
+        if (!res.ok || !res.body) {
+          const data = await res.json().catch(() => null);
+          throw new ReplyError(data?.error || failed);
+        }
 
-        const assistantMsg: Message = {
-          id: `assistant-${Date.now()}`,
-          role: "assistant",
-          content:
-            data.message ||
-            data.error ||
-            "Something went wrong. Please try again.",
-          timestamp: new Date(),
-        };
-
-        setMessages((prev) => [...prev, assistantMsg]);
-      } catch {
+        // The answer arrives as one JSON event per line.
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let answer = "";
+        let finished = false;
+        for (;;) {
+          const { done, value } = await reader.read();
+          buffer += decoder.decode(value, { stream: !done });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line) continue;
+            const event = JSON.parse(line);
+            if (event.type === "text") answer += event.text;
+            else if (event.type === "reset") answer = "";
+            else if (event.type === "status") setStatus(event.text);
+            else if (event.type === "error") throw new ReplyError(event.text);
+            else if (event.type === "done") finished = true;
+          }
+          show(answer);
+          if (done) break;
+        }
+        if (!finished) throw new ReplyError("The answer was cut off. Try again.");
+      } catch (error) {
+        const content = error instanceof ReplyError ? error.message : failed;
         setMessages((prev) => [
-          ...prev,
-          {
-            id: `error-${Date.now()}`,
-            role: "assistant",
-            content: "Something went wrong. Please try again.",
-            timestamp: new Date(),
-          },
+          // Leave the unanswered question out of later requests too.
+          ...prev.filter((m) => m.id !== replyId).map((m) => (m.id === userMsg.id ? { ...m, failed: true } : m)),
+          { id: `error-${Date.now()}`, role: "assistant", content, timestamp: new Date(), failed: true },
         ]);
       } finally {
         setIsLoading(false);
+        setStatus("");
+        setTimeout(() => inputRef.current?.focus(), 0);
       }
     },
-    [messages, isLoading, user]
+    [messages, isLoading]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -271,7 +302,11 @@ export default function ChatBot() {
           </div>
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3 scrollbar-thin">
+          <div
+            role="log"
+            aria-live="polite"
+            className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3 scrollbar-thin"
+          >
             {messages.map((msg) => (
               <div
                 key={msg.id}
@@ -280,7 +315,7 @@ export default function ChatBot() {
                 }`}
               >
                 <div
-                  className="px-4 py-2.5 text-sm leading-relaxed"
+                  className="px-4 py-2.5 text-sm leading-relaxed break-words"
                   style={
                     msg.role === "user"
                       ? {
@@ -313,14 +348,14 @@ export default function ChatBot() {
               </div>
             ))}
 
-            {isLoading && <TypingIndicator />}
+            {isLoading && messages[messages.length - 1]?.role === "user" && <TypingIndicator status={status} />}
             <div ref={messagesEndRef} />
           </div>
 
           {/* Suggested chips — only when conversation is empty/greeting only */}
           {messages.length <= 1 && (
             <div className="px-4 pb-2 flex flex-wrap gap-2 shrink-0">
-              {SUGGESTED.map((chip) => (
+              {(SUGGESTED[user.role] ?? SUGGESTED.default).map((chip) => (
                 <button
                   key={chip}
                   onClick={() => sendMessage(chip)}
@@ -342,6 +377,7 @@ export default function ChatBot() {
               ref={inputRef}
               id="aria-chat-input"
               type="text"
+              maxLength={1000}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}

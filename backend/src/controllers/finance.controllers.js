@@ -1,24 +1,17 @@
-import { Payment } from "../models/payment.models.js";
 import { Client } from "../models/client.models.js";
+import { Expense } from "../models/expense.models.js";
+import { Invoice } from "../models/invoice.models.js";
+import { Payment } from "../models/payment.models.js";
 import { UpsellCrossSell } from "../models/upsellCrossSell.models.js";
+import { ApiError } from "../utils/api-error.js";
 import { ApiResponse } from "../utils/api-response.js";
 import { asyncHandler } from "../utils/async-handler.js";
-
-/** Safely parses DD/MM/YYYY, YYYY-MM-DD, or ISO strings into a Date object */
-function parseSafeDate(dateStr) {
-  if (!dateStr) return new Date(NaN);
-  if (dateStr.includes('/')) {
-    const parts = dateStr.split('/');
-    if (parts.length === 3) {
-      const [day, month, year] = parts;
-      return new Date(`${year}-${month}-${day}T00:00:00`);
-    }
-  }
-  if (dateStr.includes('T')) {
-    return new Date(dateStr);
-  }
-  return new Date(dateStr + 'T00:00:00');
-}
+import { addDays, dayOf, inRange, rangeFrom, today } from "../utils/dates.js";
+import { episodeLabelOf } from "../utils/episode.js";
+import { loadOpenExtras } from "../utils/extras.js";
+import { buildInvoices, expensesInPeriod, profitAndLoss, receivedOn } from "../utils/finance.js";
+import { isVerifiedPayment } from "../utils/payments.js";
+import mongoose from "mongoose";
 
 function normalizeService(service) {
   if (!service) return 'Other';
@@ -33,243 +26,173 @@ function normalizeService(service) {
   return 'Other';
 }
 
-const getFinanceDashboard = asyncHandler(async (req, res) => {
-    const { startDate, endDate, clientId, salesperson, serviceType, paymentStatus } = req.query;
+const CLIENT_FIELDS = "leadId name phoneNumber clientEmail servicePitched assignedTo cost deliverableSets deliverable_sets";
 
-    let dateFilter = {};
-    if (startDate || endDate) {
-        dateFilter.createdAt = {};
-        if (startDate) dateFilter.createdAt.$gte = new Date(startDate);
-        if (endDate) {
-            const end = new Date(endDate);
-            end.setHours(23, 59, 59, 999);
-            dateFilter.createdAt.$lte = end;
-        }
-    }
+/** Looks up what a payment or invoice was for, whether first project or repeat sale. */
+const saleLookup = async () => {
+    const [clients, sales] = await Promise.all([
+        Client.find({}).select(CLIENT_FIELDS).lean(),
+        UpsellCrossSell.find({}).lean()
+    ]);
+    const clientById = new Map(clients.map((c) => [c.leadId, c]));
+    const saleById = new Map(sales.map((s) => [String(s._id), s]));
+    const setName = (record) => (record?.deliverableSets?.length ? record.deliverableSets : record?.deliverable_sets)?.[0]?.serviceName;
 
-    // Fetch payments matching date
-    const payments = await Payment.find(dateFilter).lean();
+    const describe = (leadId, saleId) => {
+        const client = clientById.get(leadId);
+        const sale = saleId ? saleById.get(saleId) : null;
+        return {
+            clientName: client?.name || sale?.clientName || "",
+            clientPhone: client?.phoneNumber || "",
+            clientEmail: client?.clientEmail || "",
+            assignedTo: (sale ?? client)?.assignedTo || "",
+            service: sale ? (sale.services || []).join(", ") || setName(sale) || "" : client?.servicePitched || setName(client) || "",
+            episodeLabel: sale ? episodeLabelOf(sale) : "",
+            isRepeat: Boolean(saleId)
+        };
+    };
+    return { clients, sales, describe };
+};
 
-    // Collect leadIds and upsellCrossSellIds
-    const leadIds = [...new Set(payments.map(p => p.leadId).filter(Boolean))];
-    const upsellIds = [...new Set(payments.map(p => p.upsellCrossSellId).filter(Boolean))];
-
-    const [clients, upsells] = await Promise.all([
-        Client.find({ leadId: { $in: leadIds } }).lean(),
-        UpsellCrossSell.find({ _id: { $in: upsellIds } }).lean()
+/** GET /finance/overview — all four Finance views, from the same records and dates. */
+const getFinanceOverview = asyncHandler(async (req, res) => {
+    const { from, to } = rangeFrom(req.query);
+    const day = today();
+    // Read everything, then apply dates: whether an invoice is paid depends on payments outside the period.
+    const [invoiceDocs, payments, expenses, { describe }, extras] = await Promise.all([
+        Invoice.find({}).lean(),
+        Payment.find({}).lean(),
+        Expense.find({}).lean(),
+        saleLookup(),
+        loadOpenExtras()
     ]);
 
-    const clientMap = {};
-    clients.forEach(c => { clientMap[c.leadId] = c; });
-    
-    const upsellMap = {};
-    upsells.forEach(u => { upsellMap[u._id.toString()] = u; });
+    const invoices = buildInvoices({ invoices: invoiceDocs, payments: [...payments, ...extras], day })
+        .filter((row) => inRange(row.issueDate, from, to))
+        .map((row) => {
+            const about = describe(row.leadId, row.saleId);
+            return { ...about, ...row, clientName: row.clientName || about.clientName || "Unknown client" };
+        });
 
-    // Build the rich invoice list
-    let invoices = payments.map(p => {
-        const amountVal = parseFloat(p.amount) || 0;
-        const statusLower = (p.paymentStatus || '').trim().toLowerCase();
+    const receipts = payments
+        .filter((p) => isVerifiedPayment(p) && Number(p.amount) > 0)
+        .map((p) => {
+            const about = describe(p.leadId, p.upsellCrossSellId);
+            return {
+                ...about,
+                id: p.paymentId || String(p._id),
+                leadId: p.leadId,
+                saleId: p.upsellCrossSellId || "",
+                clientName: p.clientName || about.clientName || "Unknown client",
+                serviceGroup: normalizeService(about.service),
+                amount: Number(p.amount),
+                date: receivedOn(p),
+                label: p.installmentLabel || "",
+                mode: p.paymentMode || "",
+                reference: p.utrNumber || "",
+                verifiedBy: p.verifiedBy || p.cashCollectedBy || ""
+            };
+        })
+        .filter((r) => inRange(r.date, from, to))
+        .sort((a, b) => b.date.localeCompare(a.date));
 
-        let status = 'unpaid';
-        const isVerified = ['payment verified', 'payment confirmed', 'confirmed'].includes(statusLower);
-        const isPendingVer = ['pending verification', 'screenshot uploaded', 'screenshot received', 'screenshot uploaded - pending verification'].includes(statusLower);
-
-        if (isVerified) {
-            status = 'paid';
-        } else if (isPendingVer) {
-            status = 'partial'; // Or we can call it 'pending'
-        } else {
-            status = 'unpaid';
-        }
-
-        const linkSentDate = p.paymentLinkSentAt ? parseSafeDate(p.paymentLinkSentAt) : null;
-        let dueDateStr = '';
-        let dueDateObj = null;
-        if (linkSentDate && !isNaN(linkSentDate.getTime())) {
-            dueDateObj = new Date(linkSentDate.getTime() + 7 * 24 * 60 * 60 * 1000);
-            dueDateStr = dueDateObj.toISOString();
-            if (status !== 'paid' && Date.now() > dueDateObj.getTime()) {
-                status = 'overdue';
-            }
-        } else {
-            dueDateObj = new Date(p.createdAt.getTime() + 7 * 24 * 60 * 60 * 1000); // fallback to 7 days from creation
-            dueDateStr = dueDateObj.toISOString();
-            if (status !== 'paid' && Date.now() > dueDateObj.getTime()) {
-                status = 'overdue';
-            }
-        }
-
-        const isUpsell = !!p.upsellCrossSellId;
-        let assignedTo = 'Unknown';
-        let rawService = 'Other';
-        let projClientId = p.leadId;
-        let clientPhone = '';
-        
-        if (isUpsell && upsellMap[p.upsellCrossSellId]) {
-            const u = upsellMap[p.upsellCrossSellId];
-            assignedTo = u.assignedTo || 'Unknown';
-            clientPhone = u.clientPhone || '';
-            if (u.services && u.services.length > 0) {
-                rawService = u.services[0];
-            } else if (u.deliverableSets && u.deliverableSets.length > 0) {
-                rawService = u.deliverableSets[0].serviceName || 'Other';
-            }
-            projClientId = u.clientId?.toString() || p.leadId;
-        } else if (!isUpsell && clientMap[p.leadId]) {
-            const c = clientMap[p.leadId];
-            assignedTo = c.assignedTo || 'Unknown';
-            clientPhone = c.phoneNumber || '';
-            rawService = c.servicePitched || 'Other';
-            if (!rawService || rawService === 'Other') {
-                const sets = c.deliverableSets?.length ? c.deliverableSets : c.deliverable_sets;
-                if (sets && sets.length > 0) {
-                    rawService = sets[0].serviceName || 'Other';
-                }
-            }
-        }
-
-        const normService = normalizeService(rawService);
-
-        // Determine age for aging breakdown (only for unpaid/overdue)
-        let daysOld = 0;
-        if (status === 'unpaid' || status === 'overdue' || status === 'partial') {
-            const genDate = (linkSentDate && !isNaN(linkSentDate.getTime())) ? linkSentDate : p.createdAt;
-            daysOld = Math.floor((Date.now() - genDate.getTime()) / (1000 * 60 * 60 * 24));
-            if (daysOld < 0) daysOld = 0;
-        }
-
-        return {
-            id: p.paymentId || p._id.toString(),
-            projectId: p.leadId,
-            clientName: p.clientName || 'Unknown Client',
-            clientId: projClientId,
-            clientPhone,
-            amount: amountVal,
-            status,
-            dueDate: dueDateStr,
-            paidDate: isVerified ? (p.verifiedAt || p.paymentLinkSentAt) : undefined,
-            type: p.installmentLabel || (p.installmentNumber === '1' ? 'advance' : 'installment'),
-            isUpsell,
-            assignedTo,
-            serviceType: normService,
-            daysOld,
-            createdAt: p.createdAt
-        };
+    const expenseRows = expensesInPeriod({ expenses, from, to, day });
+    const byCategory = {};
+    expenseRows.forEach(({ expense, total }) => {
+        byCategory[expense.category] = (byCategory[expense.category] || 0) + total;
     });
-
-    // Apply Filters
-    if (clientId) {
-        const queryLower = clientId.toLowerCase();
-        invoices = invoices.filter(i => 
-            (i.clientId && i.clientId.toLowerCase().includes(queryLower)) || 
-            (i.projectId && i.projectId.toLowerCase().includes(queryLower)) ||
-            (i.clientName && i.clientName.toLowerCase().includes(queryLower)) ||
-            (i.clientPhone && i.clientPhone.toLowerCase().includes(queryLower)) ||
-            (i.id && i.id.toLowerCase().includes(queryLower))
-        );
-    }
-    if (salesperson) {
-        const spLower = salesperson.toLowerCase();
-        invoices = invoices.filter(i => i.assignedTo && i.assignedTo.toLowerCase().includes(spLower));
-    }
-    if (serviceType) {
-        const stLower = serviceType.toLowerCase();
-        if (stLower !== 'all') {
-            invoices = invoices.filter(i => i.serviceType.toLowerCase() === stLower);
-        }
-    }
-    if (paymentStatus) {
-        const psLower = paymentStatus.toLowerCase();
-        if (psLower !== 'all') {
-             // In frontend: unpaid + partial = pending
-             if (psLower === 'pending') {
-                 invoices = invoices.filter(i => i.status === 'unpaid' || i.status === 'partial');
-             } else {
-                 invoices = invoices.filter(i => i.status === psLower);
-             }
-        }
-    }
-
-    // Aggregations
-    let totalCollected = 0;
-    let pendingAmount = 0;
-    let overdueAmount = 0;
-    let totalInvoicesCount = invoices.length;
-
-    const revByService = {};
-    const revByClient = {};
-    const revBySalesperson = {};
-    let newSaleRev = 0;
-    let upsellRev = 0;
-    
-    let aging0_15 = 0;
-    let aging16_30 = 0;
-    let aging30plus = 0;
-
-    invoices.forEach(inv => {
-        const isPaid = inv.status === 'paid';
-        
-        if (isPaid) {
-            totalCollected += inv.amount;
-            
-            // Breakdowns only count collected revenue
-            revByService[inv.serviceType] = (revByService[inv.serviceType] || 0) + inv.amount;
-            revByClient[inv.clientName] = (revByClient[inv.clientName] || 0) + inv.amount;
-            
-            const sp = inv.assignedTo || 'Unknown';
-            revBySalesperson[sp] = (revBySalesperson[sp] || 0) + inv.amount;
-
-            if (inv.isUpsell) {
-                upsellRev += inv.amount;
-            } else {
-                newSaleRev += inv.amount;
-            }
-        } else {
-            if (inv.status === 'overdue') {
-                overdueAmount += inv.amount;
-            } else {
-                pendingAmount += inv.amount;
-            }
-            
-            // Aging breakdown
-            if (inv.daysOld <= 15) {
-                aging0_15 += inv.amount;
-            } else if (inv.daysOld <= 30) {
-                aging16_30 += inv.amount;
-            } else {
-                aging30plus += inv.amount;
-            }
-        }
-    });
-
-    // Format charts data
-    const chartRevenueByService = Object.keys(revByService).map(k => ({ name: k, value: revByService[k] }));
-    const chartRevenueByClient = Object.keys(revByClient).map(k => ({ name: k, value: revByClient[k] })).sort((a,b) => b.value - a.value).slice(0, 10); // top 10
-    const chartRevenueBySalesperson = Object.keys(revBySalesperson).map(k => ({ name: k, value: revBySalesperson[k] }));
 
     return res.status(200).json(new ApiResponse(200, {
-        metrics: {
-            totalCollected,
-            pendingAmount,
-            overdueAmount,
-            totalInvoicesCount
-        },
-        breakdowns: {
-            revenueByService: chartRevenueByService,
-            revenueByClient: chartRevenueByClient,
-            revenueBySalesperson: chartRevenueBySalesperson,
-            upsellVsNewSale: [
-                { name: 'New Sale', value: newSaleRev },
-                { name: 'Upsell/Cross-sell', value: upsellRev }
-            ],
-            aging: [
-                { name: '0-15 Days', value: aging0_15 },
-                { name: '16-30 Days', value: aging16_30 },
-                { name: '30+ Days', value: aging30plus }
-            ]
-        },
-        invoices
-    }, "Finance dashboard data retrieved"));
+        invoices,
+        receipts,
+        profitAndLoss: {
+            ...profitAndLoss({ invoices, receipts, expenseRows }),
+            expensesByCategory: Object.entries(byCategory).map(([name, value]) => ({ name, value }))
+        }
+    }, "Finance overview retrieved"));
 });
 
-export { getFinanceDashboard };
+/** GET /finance/billable — every sale an invoice can be made for, with what is not billed yet. */
+const getBillableSales = asyncHandler(async (req, res) => {
+    const [invoiceDocs, payments, { clients, sales, describe }] = await Promise.all([
+        Invoice.find({}).lean(),
+        Payment.find({}).lean(),
+        saleLookup()
+    ]);
+    const billed = new Map();
+    buildInvoices({ invoices: invoiceDocs, payments, day: today() })
+        .filter((row) => !row.cancelled && row.covers === "sale")
+        .forEach((row) => {
+            const key = `${row.leadId}|${row.saleId}`;
+            billed.set(key, (billed.get(key) || 0) + row.amount);
+        });
+    const priceOf = (value) => Number(String(value ?? "").replace(/[^\d.]/g, "")) || 0;
+    const row = (leadId, saleId, cost) => ({
+        leadId,
+        saleId,
+        ...describe(leadId, saleId),
+        cost,
+        unbilled: Math.max(0, cost - (billed.get(`${leadId}|${saleId}`) || 0))
+    });
+    const rows = [
+        ...clients.filter((c) => c.leadId && priceOf(c.cost) > 0).map((c) => row(c.leadId, "", priceOf(c.cost))),
+        ...sales.map((s) => row(s.clientLeadId, String(s._id), priceOf(s.cost)))
+    ].sort((a, b) => a.clientName.localeCompare(b.clientName));
+    return res.status(200).json(new ApiResponse(200, { sales: rows }, "Sales retrieved"));
+});
+
+const nextInvoiceNumber = async (issueDate) => {
+    const prefix = `INV-${issueDate.slice(0, 4)}-`;
+    const existing = await Invoice.find({ number: { $regex: `^${prefix}` } }).select("number").lean();
+    const highest = Math.max(0, ...existing.map((i) => Number(i.number.slice(prefix.length)) || 0));
+    return `${prefix}${String(highest + 1).padStart(4, "0")}`;
+};
+
+const createInvoice = asyncHandler(async (req, res) => {
+    const { leadId, saleId = "", covers = "sale", description = "" } = req.body;
+    const amount = Number(req.body.amount);
+    const issueDate = dayOf(req.body.issueDate) || today();
+    const dueDate = dayOf(req.body.dueDate) || addDays(issueDate, 7);
+
+    if (!(amount > 0)) throw new ApiError(400, "Enter an amount above zero");
+    if (dueDate < issueDate) throw new ApiError(400, "The due date is before the invoice date");
+    if (!["sale", "extras"].includes(covers)) throw new ApiError(400, "covers must be sale or extras");
+    const client = await Client.findOne({ leadId: String(leadId || "") });
+    if (!client) throw new ApiError(404, "Client not found");
+    if (saleId) {
+        const sale = mongoose.isValidObjectId(saleId) ? await UpsellCrossSell.findById(saleId) : null;
+        if (!sale || sale.clientLeadId !== client.leadId) throw new ApiError(400, "That sale does not belong to this client");
+    }
+
+    // Two people can save at once. The unique number makes one of them try the next.
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            const invoice = await Invoice.create({
+                number: await nextInvoiceNumber(issueDate),
+                leadId: client.leadId,
+                upsellCrossSellId: String(saleId),
+                covers,
+                clientName: client.name,
+                description: String(description).trim().slice(0, 1000),
+                amount,
+                issueDate,
+                dueDate,
+                createdBy: req.user?.name || req.user?.email || ""
+            });
+            return res.status(201).json(new ApiResponse(201, { invoice }, "Invoice created"));
+        } catch (error) {
+            if (error?.code !== 11000 || attempt >= 4) throw error;
+        }
+    }
+});
+
+/** Invoices are cancelled, not deleted, so numbers never go missing. */
+const cancelInvoice = asyncHandler(async (req, res) => {
+    const invoice = mongoose.isValidObjectId(req.params.id)
+        ? await Invoice.findByIdAndUpdate(req.params.id, { $set: { status: "cancelled" } }, { new: true })
+        : null;
+    if (!invoice) throw new ApiError(404, "Invoice not found");
+    return res.status(200).json(new ApiResponse(200, { invoice }, "Invoice cancelled"));
+});
+
+export { cancelInvoice, createInvoice, getBillableSales, getFinanceOverview };

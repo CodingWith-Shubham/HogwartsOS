@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -21,12 +22,15 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { StageTrack } from '@/components/shared/Stages';
-import { PaymentHistory, paymentTotals } from '@/components/shared/PaymentHistory';
-import { isEditingOnlySale, repeatSaleStage, SALE_TYPES, type SaleType } from '@/lib/stages';
+import { PaymentHistory, toPaymentProof } from '@/components/shared/PaymentHistory';
+import { PaymentProofDialog, type PaymentProof } from '@/components/shared/PaymentProofDialog';
+import { isPaymentAwaitingProof, isPaymentToVerify, saleBalance, extrasDueFor } from '@/lib/payments';
+import { isAccepted } from '@/lib/repeat-sales';
+import { isEditingOnlySale, isMarketingOnlySale, repeatSaleStage, SALE_TYPES, type SaleType } from '@/lib/stages';
 import { authFetch } from '@/lib/auth-fetch';
 import { useAuth } from '@/lib/auth-context';
 import { toast } from 'sonner';
-import { formatINR } from '@/lib/formatter';
+import { formatDate, formatINR } from '@/lib/formatter';
 import type { Shoot } from '@/lib/sheets/types';
 import { SendProposalDialog } from '@/components/pipeline/SendProposalDialog';
 import { SendPaymentLinkDialog } from '@/components/pipeline/SendPaymentLinkDialog';
@@ -34,6 +38,7 @@ import { ScheduleShootDialog } from '@/components/pipeline/ScheduleShootDialog';
 import { UploadScreenshotDialog } from '@/components/sales/UploadScreenshotDialog';
 import {
   SERVICE_NOTE_OPTIONS,
+  serviceLabel,
   type ProposalFormValues,
 } from '@/components/pipeline/stageDialogShared';
 import { postWebhook } from '@/lib/editing';
@@ -52,6 +57,11 @@ export interface UpsellCrossSellEntry {
   cost: number;
   assignedTo: string;
   notes?: string;
+  /** The earlier project or episode this sale adds to. */
+  linkedType?: '' | 'original' | 'sale' | 'shoot';
+  linkedId?: string;
+  linkedLabel?: string;
+  episodeName?: string;
   status: string;
   editorAssigned?: string;
   proposalLink?: string;
@@ -104,48 +114,26 @@ export function UpsellStatusBadge({ status }: { status: string }) {
   return <Badge className={meta.className}>{meta.label}</Badge>;
 }
 
-type StageModalKind = 'proposal' | 'payment' | 'schedule' | 'driveLink' | 'upload_ss';
+/** The type, then its services once the proposal names them. */
+const saleTitle = (entry: Pick<UpsellCrossSellEntry, 'type' | 'services'>) =>
+  [SALE_TYPES[entry.type].label, serviceLabel(entry.services.join(', '))].filter(Boolean).join(': ');
+
+/** The episode in words, or '' when none was given. */
+export const saleEpisode = (entry: Pick<UpsellCrossSellEntry, 'episodeName' | 'linkedLabel'>) =>
+  [entry.episodeName, entry.linkedLabel].filter(Boolean).join(', ');
+
+type StageModalKind = 'proposal' | 'payment' | 'schedule' | 'hold' | 'driveLink' | 'upload_ss';
 
 interface PipelineAction {
   label: string;
   nextStatus: string;
   /** Modal-and-webhook action used in the regular lead/shoot workflow. */
   modal?: StageModalKind;
-  /** Direct payment verification (same /payments/:id/verify call the sales dashboard makes). */
-  verify?: boolean;
+  /** Opens the client's payment screenshot, which is the only place to verify from. */
+  proof?: boolean;
   /** Nothing to do here; shown as a note instead of a button. */
   disabledReason?: string;
 }
-
-/** Payment statuses the n8n workflow sets when a screenshot still needs a human verify. */
-const PENDING_VERIFICATION_STATUSES = [
-  'screenshot received',
-  'screenshot uploaded',
-  'pending verification',
-  'screenshot uploaded - pending verification',
-  'payment link sent',
-];
-
-const VERIFIED_PAYMENT_STATUSES = ['payment verified', 'payment completed', 'verified'];
-
-const normalizePaymentStatus = (status?: string) => (status ?? '').trim().toLowerCase();
-
-const isPaymentPendingVerification = (payment?: UpsellEntryPayment | null) =>
-  !!payment && PENDING_VERIFICATION_STATUSES.includes(normalizePaymentStatus(payment.paymentStatus));
-
-const isPaymentVerifiedRecord = (payment?: UpsellEntryPayment | null) =>
-  !!payment && VERIFIED_PAYMENT_STATUSES.includes(normalizePaymentStatus(payment.paymentStatus));
-
-const isMarketingOnlyUpsell = (entry: UpsellCrossSellEntry) => {
-  const hasMarketing = entry.services.some(s => /only[\s-]*marketing/i.test(s)) ||
-    (entry.deliverableSets || entry.deliverable_sets || []).some((d: any) => /only[\s-]*marketing/i.test(d.serviceName || d.service || ''));
-    
-  const hasShootServices = entry.services.some(s => !/only[\s-]*(editing|marketing)/i.test(s)) ||
-    (entry.deliverableSets || entry.deliverable_sets || []).some((d: any) => !/only[\s-]*(editing|marketing)/i.test(d.serviceName || d.service || ''));
-
-  return hasMarketing && !hasShootServices;
-};
-
 
 /**
  * Available next actions for an entry, honoring the editing-only bypass and
@@ -153,21 +141,16 @@ const isMarketingOnlyUpsell = (entry: UpsellCrossSellEntry) => {
  * - payment link only after the client accepted the proposal
  * - shoot scheduling only after the payment is verified
  */
-const getActions = (entry: UpsellCrossSellEntry, payment?: UpsellEntryPayment | null, remaining: number = 0, shoots: Shoot[] = []): PipelineAction[] => {
+const getActions = (entry: UpsellCrossSellEntry, payments: UpsellEntryPayment[], remaining: number, shoots: Shoot[] = []): PipelineAction[] => {
   const actions: PipelineAction[] = [];
 
-  const isPaymentPending = isPaymentPendingVerification(payment);
-  const isPaymentVerified = isPaymentVerifiedRecord(payment);
-  const isAwaitingSS = (!!payment && !isPaymentPending && !isPaymentVerified) || (entry.status === 'payment_sent' && !isPaymentPending && !isPaymentVerified);
+  const toVerify = payments.some(isPaymentToVerify);
+  const awaitingProof = payments.some(isPaymentAwaitingProof);
 
-  if (isPaymentPending) {
-    actions.push({ label: 'Verify payment', nextStatus: entry.status === 'payment_sent' ? 'payment_done' : entry.status, verify: true });
-  } else if (isAwaitingSS) {
-    actions.push({
-      label: 'Upload screenshot',
-      nextStatus: 'payment_done',
-      modal: 'upload_ss'
-    });
+  if (toVerify) {
+    actions.push({ label: 'View screenshot', nextStatus: entry.status, proof: true });
+  } else if (awaitingProof) {
+    actions.push({ label: 'Upload screenshot', nextStatus: 'payment_done', modal: 'upload_ss' });
   }
 
   switch (entry.status) {
@@ -178,12 +161,15 @@ const getActions = (entry: UpsellCrossSellEntry, payment?: UpsellEntryPayment | 
       break;
     case 'payment_done':
     case 'shoot_scheduled': {
-      if (isMarketingOnlyUpsell(entry)) {
+      if (isMarketingOnlySale(entry)) {
         actions.push({
           label: 'Marketing only',
           nextStatus: 'payment_done',
           disabledReason: 'No shoot required for marketing',
         });
+      } else if (isEditingOnlySale(entry) && !shoots.some((s) => s.upsellCrossSellId === entry._id)) {
+        // Sales paid before this rule existed never reached the manager's editor queue.
+        actions.push({ label: 'Move to editing', nextStatus: 'editing' });
       } else if (isEditingOnlySale(entry)) {
         actions.push({
           label: 'Editing only',
@@ -222,14 +208,21 @@ const getActions = (entry: UpsellCrossSellEntry, payment?: UpsellEntryPayment | 
 
   const pastInitial = entry.status !== 'initiated' && !(entry.status === 'proposal_sent' && !entry.proposalAccepted);
   if (pastInitial) {
-    const hasPaymentAction = actions.some((a) => a.verify || a.modal === 'payment');
-    if (!hasPaymentAction) {
+    if (!toVerify && !awaitingProof) {
       if (remaining > 0) {
         actions.push({ label: 'Send payment link', nextStatus: entry.status === 'proposal_sent' ? 'payment_sent' : entry.status, modal: 'payment' });
       } else {
         actions.push({ label: 'Fully paid', nextStatus: '', disabledReason: 'All payments collected' });
       }
     }
+  }
+
+  const needsShoot = !isEditingOnlySale(entry) && !isMarketingOnlySale(entry);
+  const holding = shoots.some(
+    (s) => s.upsellCrossSellId === entry._id && !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
+  );
+  if (needsShoot && !holding && ['initiated', 'proposal_sent', 'payment_sent'].includes(entry.status)) {
+    actions.push({ label: 'Hold slot', nextStatus: entry.status, modal: 'hold' });
   }
 
   return actions;
@@ -243,8 +236,14 @@ interface UpsellCrossSellPipelineProps {
   canDelete?: boolean;
   /** Payments linked to entries via upsell_crosssell_id, grouped by entry id (latest first). */
   paymentsByEntryId?: Record<string, UpsellEntryPayment[]>;
+  /** Priced add-ons and extra revisions nobody has paid yet. */
+  openExtras?: any[];
   onRefresh?: () => void;
   emptyMessage?: string;
+  /** Every sale, including ones hidden by filters, so a linked sale can still open. */
+  allEntries?: UpsellCrossSellEntry[];
+  openId: string | null;
+  onOpenChange: (id: string | null) => void;
 }
 
 export function UpsellCrossSellPipeline({
@@ -252,14 +251,17 @@ export function UpsellCrossSellPipeline({
   canAdvance = false,
   canDelete = false,
   paymentsByEntryId,
+  openExtras = [],
   onRefresh,
   emptyMessage = 'No repeat sales yet.',
+  allEntries = entries,
+  openId,
+  onOpenChange: setOpenId,
 }: UpsellCrossSellPipelineProps) {
   const { user } = useAuth();
   const [advancingId, setAdvancingId] = useState<string | null>(null);
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const openEntry = entries.find((e) => e._id === openId) ?? null;
+  const [proof, setProof] = useState<PaymentProof | null>(null);
+  const openEntry = allEntries.find((e) => e._id === openId) ?? null;
   const [stageModal, setStageModal] = useState<{ entry: UpsellCrossSellEntry; kind: Exclude<StageModalKind, 'driveLink'>; deliverableSetIndex?: number } | null>(null);
   const [shoots, setShoots] = useState<Shoot[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<UpsellCrossSellEntry | null>(null);
@@ -269,6 +271,17 @@ export function UpsellCrossSellPipeline({
     fetchShoots();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only fetch on purpose: fetchShoots reads the current `shoots` state, so depending on it would retrigger this effect after every successful fetch.
   }, []);
+
+  /** Changes details without moving the sale to another stage. */
+  const patchEntry = async (id: string, body: Record<string, unknown>) => {
+    const res = await authFetch(`/api/upsell-crosssell/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(payload.error || 'Failed to save the sale');
+  };
 
   const patchStatus = async (id: string, body: Record<string, unknown>) => {
     const res = await authFetch(`/api/upsell-crosssell/${id}/status`, {
@@ -287,7 +300,7 @@ export function UpsellCrossSellPipeline({
       await fetch(url, { mode: 'no-cors' });
       toast.success('Proposal marked as accepted');
       
-      await patchStatus(entry._id, { proposalAccepted: true });
+      await patchEntry(entry._id, { proposalAccepted: true, proposalRevoked: false });
       onRefresh?.();
     } catch (error) {
       toast.error('Failed to accept proposal', {
@@ -307,7 +320,7 @@ export function UpsellCrossSellPipeline({
       });
       toast.success('Proposal marked as declined');
       
-      await patchStatus(entry._id, { proposalRevoked: true, proposalAccepted: false, status: 'initiated' });
+      await patchEntry(entry._id, { proposalRevoked: true, proposalAccepted: false });
       onRefresh?.();
     } catch (error) {
       toast.error('Failed to revoke proposal', {
@@ -357,48 +370,40 @@ export function UpsellCrossSellPipeline({
     );
   };
 
-  /** Latest payment record linked to an entry (n8n tags it with upsell_crosssell_id). */
-  const latestPaymentFor = (entry: UpsellCrossSellEntry): UpsellEntryPayment | null =>
-    (paymentsByEntryId?.[entry._id] ?? [])[0] ?? null;
+  const paymentsFor = (entry: UpsellCrossSellEntry) => paymentsByEntryId?.[entry._id] ?? [];
+  const balanceFor = (entry: UpsellCrossSellEntry) =>
+    saleBalance({ payments: paymentsFor(entry), cost: entry.cost, saleId: entry._id });
+  const shootsFor = (entry: UpsellCrossSellEntry) =>
+    shoots.filter(
+      (s) => s.upsellCrossSellId === entry._id && s.shootDate && !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
+    );
 
-  /**
-   * Same verification call the sales dashboard makes — the backend advances
-   * this entry to payment_done once the payment verifies.
-   */
-  const handleVerifyPayment = async (entry: UpsellCrossSellEntry) => {
-    if (!user) return;
-    const payment = latestPaymentFor(entry);
-    const paymentId = String(payment?.paymentId ?? '').trim();
-    if (!paymentId) {
-      toast.error('No payment record is linked to this entry yet');
-      return;
-    }
-
-    setVerifyingId(entry._id);
+  /** Only called from the screenshot viewer. The backend then moves the sale to Paid. */
+  const verifyPayment = async (payment: UpsellEntryPayment) => {
     try {
-      const res = await authFetch(`/api/payments/${paymentId}/verify`, {
+      const res = await authFetch(`/api/payments/${payment.paymentId}/verify`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           paymentStatus: 'Payment Verified',
-          verifiedBy: user.name,
+          verifiedBy: user?.name,
           verifiedAt: new Date().toISOString(),
         }),
       });
       const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || 'Failed to verify payment');
+      if (!res.ok) throw new Error(payload.error || 'Please try again');
       toast.success('Payment verified');
       onRefresh?.();
+      void fetchShoots();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to verify payment');
-    } finally {
-      setVerifyingId(null);
+      toast.error('The payment could not be verified', { description: err instanceof Error ? err.message : undefined });
+      throw err;
     }
   };
 
   const handleAction = async (entry: UpsellCrossSellEntry, action: PipelineAction) => {
-    if (action.verify) {
-      await handleVerifyPayment(entry);
+    if (action.proof) {
+      setProof(toPaymentProof(paymentsFor(entry).find(isPaymentToVerify), canAdvance ? verifyPayment : undefined));
       return;
     }
     if (action.disabledReason) return;
@@ -414,6 +419,11 @@ export function UpsellCrossSellPipeline({
     setAdvancingId(entry._id);
     const latestShoots = await fetchShoots();
     setAdvancingId(null);
+
+    if (action.modal === 'hold') {
+      setStageModal({ entry, kind: 'hold', deliverableSetIndex: 0 });
+      return;
+    }
 
     if (action.modal === 'schedule') {
       // Filter shoots to only those belonging to this upsell entry
@@ -455,6 +465,16 @@ export function UpsellCrossSellPipeline({
     };
   };
 
+  const changeType = async (entry: UpsellCrossSellEntry, type: SaleType) => {
+    try {
+      await patchEntry(entry._id, { type });
+      toast.success(`Moved to ${SALE_TYPES[type].plural}`);
+      onRefresh?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The type could not be changed');
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -480,31 +500,29 @@ export function UpsellCrossSellPipeline({
   const noteFor = (entry: UpsellCrossSellEntry) => {
     if (entry.proposalRevoked) return `Declined: ${entry.proposalRevokeReason || 'no reason given'}`;
     if (entry.status === 'proposal_sent') return entry.proposalAccepted ? 'Client accepted' : 'Waiting for the client';
-    if (entry.status === 'payment_sent' && isPaymentPendingVerification(latestPaymentFor(entry)) && latestPaymentFor(entry)?.screenshotUrl)
+    if (entry.status === 'payment_sent' && paymentsFor(entry).some(isPaymentToVerify))
       return 'Screenshot received';
     if (entry.status === 'payment_done' && isEditingOnlySale(entry)) return 'No shoot, waiting for an editor';
     return entry.editorAssigned ? `Editor: ${entry.editorAssigned}` : '';
   };
 
   const actionsFor = (entry: UpsellCrossSellEntry) => {
-    const { remaining } = paymentTotals(paymentsByEntryId?.[entry._id] ?? [], entry.cost);
-    const available = canAdvance ? getActions(entry, latestPaymentFor(entry), remaining, shoots) : [];
+    const { remaining } = balanceFor(entry);
+    const available = canAdvance ? getActions(entry, paymentsFor(entry), remaining, shoots) : [];
     const doable = available.filter((a) => !a.disabledReason);
     const waiting = canAdvance && entry.status === 'proposal_sent' && !entry.proposalAccepted;
-    return { remaining, primary: doable[0], rest: doable.slice(1), waiting };
+    return { remaining, primary: waiting ? undefined : doable[0], rest: waiting ? doable : doable.slice(1), waiting };
   };
 
   const renderActions = (entry: UpsellCrossSellEntry) => {
     const { primary, rest, waiting } = actionsFor(entry);
-    const busy = advancingId === entry._id || verifyingId === entry._id;
-    const screenshot = String(latestPaymentFor(entry)?.screenshotUrl ?? '').trim();
+    const busy = advancingId === entry._id;
     const links = [
       { label: 'Open proposal', href: entry.proposalLink },
       { label: 'Open payment link', href: entry.paymentLink },
       { label: 'Open shoot files', href: entry.shootLink },
-      { label: 'View payment screenshot', href: screenshot },
     ].filter((l) => l.href);
-    const hasMenu = rest.length > 0 || waiting || links.length > 0 || canDelete;
+    const hasMenu = rest.length > 0 || waiting || links.length > 0 || canAdvance || canDelete;
     return (
       <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
         {primary ? (
@@ -544,9 +562,21 @@ export function UpsellCrossSellPipeline({
                   </a>
                 </DropdownMenuItem>
               ))}
-              {canDelete && (
+              {canAdvance && (
                 <>
                   {(rest.length > 0 || waiting || links.length > 0) && <DropdownMenuSeparator />}
+                  {(Object.keys(SALE_TYPES) as SaleType[])
+                    .filter((t) => t !== entry.type)
+                    .map((t) => (
+                      <DropdownMenuItem key={t} onSelect={() => void changeType(entry, t)}>
+                        Move to {SALE_TYPES[t].plural}
+                      </DropdownMenuItem>
+                    ))}
+                </>
+              )}
+              {canDelete && (
+                <>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => setDeleteTarget(entry)}>
                     Delete sale
                   </DropdownMenuItem>
@@ -570,6 +600,7 @@ export function UpsellCrossSellPipeline({
         <ul className="divide-y rounded-lg border bg-card">
           {ordered.map((entry) => {
             const { remaining } = actionsFor(entry);
+            const extrasDue = extrasDueFor(openExtras, entry._id);
             const note = noteFor(entry);
             return (
               <li
@@ -586,7 +617,8 @@ export function UpsellCrossSellPipeline({
                     {entry.clientName}
                   </button>
                   <p className="truncate text-[13px] text-muted-foreground">
-                    {SALE_TYPES[entry.type].label}: {entry.services.join(', ')}
+                    {saleTitle(entry)}
+                    {saleEpisode(entry) && `, for ${saleEpisode(entry)}`}
                   </p>
                 </div>
                 <StageTrack stage={repeatSaleStage(entry)} />
@@ -597,7 +629,8 @@ export function UpsellCrossSellPipeline({
                 <div className="md:text-right">
                   <p className="font-medium tabular-nums">{formatINR(entry.cost)}</p>
                   <p className="text-xs tabular-nums text-muted-foreground">
-                    {remaining > 0 ? `${formatINR(remaining)} due` : 'Fully paid'}
+                    {!isAccepted(entry) ? 'Not accepted yet' : remaining + extrasDue > 0 ? `${formatINR(remaining + extrasDue)} due` : entry.cost > 0 ? 'Fully paid' : 'Not priced'}
+                    {extrasDue > 0 && <span className="block">{formatINR(extrasDue)} of it for extras</span>}
                   </p>
                 </div>
                 {renderActions(entry)}
@@ -614,7 +647,7 @@ export function UpsellCrossSellPipeline({
               <SheetHeader>
                 <SheetTitle>{openEntry.clientName}</SheetTitle>
                 <SheetDescription>
-                  {SALE_TYPES[openEntry.type].label}: {openEntry.services.join(', ')}
+                  {saleTitle(openEntry)}
                 </SheetDescription>
               </SheetHeader>
               <StageTrack stage={repeatSaleStage(openEntry)} labels className="mt-6" />
@@ -626,6 +659,39 @@ export function UpsellCrossSellPipeline({
                 {renderActions(openEntry)}
               </div>
               <dl className="mt-6 grid grid-cols-[7rem_1fr] gap-y-2">
+                {openEntry.episodeName && (
+                  <>
+                    <dt className="text-muted-foreground">Episode</dt>
+                    <dd>{openEntry.episodeName}</dd>
+                  </>
+                )}
+                {openEntry.linkedLabel && (
+                  <>
+                    <dt className="text-muted-foreground">Belongs to</dt>
+                    <dd>
+                      {openEntry.linkedType === 'sale' && allEntries.some((e) => e._id === openEntry.linkedId) ? (
+                        <button
+                          type="button"
+                          className="text-left underline underline-offset-4"
+                          onClick={() => setOpenId(openEntry.linkedId ?? null)}
+                        >
+                          {openEntry.linkedLabel}
+                        </button>
+                      ) : (
+                        openEntry.linkedLabel
+                      )}
+                    </dd>
+                  </>
+                )}
+                <dt className="text-muted-foreground">Client record</dt>
+                <dd>
+                  <Link
+                    href={`/clients?open=${encodeURIComponent(openEntry.clientLeadId)}`}
+                    className="underline underline-offset-4"
+                  >
+                    Everything for {openEntry.clientName}
+                  </Link>
+                </dd>
                 <dt className="text-muted-foreground">Price</dt>
                 <dd className="tabular-nums">{formatINR(openEntry.cost)}</dd>
                 <dt className="text-muted-foreground">Sales rep</dt>
@@ -641,8 +707,30 @@ export function UpsellCrossSellPipeline({
                   </>
                 )}
               </dl>
+              <h3 className="mb-3 mt-8 text-[15px] font-semibold">Shoots</h3>
+              {shootsFor(openEntry).length === 0 ? (
+                <p className="text-muted-foreground">No shoot booked.</p>
+              ) : (
+                <ul className="divide-y border-y">
+                  {shootsFor(openEntry).map((shoot) => (
+                    <li key={shoot.shootId} className="flex items-center justify-between gap-3 py-3">
+                      <span>
+                        <span className="block font-medium">{formatDate(shoot.shootDate)}</span>
+                        <span className="block text-[13px] text-muted-foreground">
+                          {[shoot.shootStartTime, shoot.shootMemberName || 'no crew assigned'].filter(Boolean).join(', ')}
+                        </span>
+                      </span>
+                      {shoot.bookingStatus === 'tentative' && <Badge variant="outline">Tentative hold</Badge>}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <h3 className="mb-3 mt-8 text-[15px] font-semibold">Payments</h3>
-              <PaymentHistory payments={paymentsByEntryId?.[openEntry._id] ?? []} cost={openEntry.cost} />
+              <PaymentHistory
+                payments={paymentsFor(openEntry)}
+                balance={balanceFor(openEntry)}
+                onVerify={canAdvance ? verifyPayment : undefined}
+              />
             </>
           )}
         </SheetContent>
@@ -673,15 +761,16 @@ export function UpsellCrossSellPipeline({
         summary={
           stageModal?.kind === 'payment'
             ? (() => {
-                const { collected, remaining } = paymentTotals(paymentsByEntryId?.[stageModal.entry._id] ?? [], stageModal.entry.cost);
+                const { collected, remaining } = balanceFor(stageModal.entry);
                 return { totalCollected: collected, remaining };
               })()
             : null
         }
         extraPayload={stageModal ? { upsell_crosssell_id: stageModal.entry._id } : undefined}
-        onSuccess={() => {
+        onSuccess={(mode) => {
           if (stageModal?.kind === 'payment') {
-            if (stageModal.entry.status === 'proposal_sent') {
+            // Recording cash already moves the sale to Paid.
+            if (mode === 'Online' && stageModal.entry.status === 'proposal_sent') {
               return advanceEntry(stageModal.entry, 'payment_sent');
             } else if (onRefresh) {
               onRefresh();
@@ -707,12 +796,29 @@ export function UpsellCrossSellPipeline({
         }}
       />
 
-      <UploadScreenshotDialog 
+      <ScheduleShootDialog
+        open={stageModal?.kind === 'hold'}
+        onOpenChange={(open) => {
+          if (!open) setStageModal(null);
+        }}
+        lead={stageModal?.kind === 'hold' ? stageLeadFor(stageModal.entry) : null}
+        existingShoots={shoots}
+        extraPayload={stageModal ? { upsell_crosssell_id: stageModal.entry._id } : undefined}
+        mode="tentative"
+        onSuccess={() => {
+          void fetchShoots();
+          onRefresh?.();
+        }}
+      />
+
+      <PaymentProofDialog proof={proof} onClose={() => setProof(null)} />
+
+      <UploadScreenshotDialog
         open={stageModal?.kind === 'upload_ss'}
         onOpenChange={(open) => {
           if (!open) setStageModal(null);
         }}
-        payment={stageModal?.kind === 'upload_ss' ? latestPaymentFor(stageModal.entry) as any : null}
+        payment={stageModal?.kind === 'upload_ss' ? (paymentsFor(stageModal.entry).find(isPaymentAwaitingProof) as any) : null}
         onSuccess={() => {
           if (onRefresh) {
             onRefresh();
@@ -727,7 +833,7 @@ export function UpsellCrossSellPipeline({
             <DialogTitle>Delete this sale?</DialogTitle>
             <DialogDescription>
               {deleteTarget
-                ? `The ${SALE_TYPES[deleteTarget.type].label.toLowerCase()} for ${deleteTarget.clientName} will be removed. The client and their other projects stay.`
+                ? `${saleTitle(deleteTarget)} for ${deleteTarget.clientName} will be removed. The client and their other projects stay.`
                 : ''}
             </DialogDescription>
           </DialogHeader>

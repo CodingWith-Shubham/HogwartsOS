@@ -12,10 +12,12 @@ interface UploadScreenshotDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   payment: PaymentInstallment | null;
+  /** For money that is not on a payment record yet, such as extras on a shoot. Used in place of `payment`. */
+  extra?: { clientName: string; label: string; save: (screenshotUrl: string, utr: string) => Promise<void> } | null;
   onSuccess: () => void;
 }
 
-export function UploadScreenshotDialog({ open, onOpenChange, payment, onSuccess }: UploadScreenshotDialogProps) {
+export function UploadScreenshotDialog({ open, onOpenChange, payment, extra, onSuccess }: UploadScreenshotDialogProps) {
   const [loading, setLoading] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [utrNumber, setUtrNumber] = useState('');
@@ -29,7 +31,7 @@ export function UploadScreenshotDialog({ open, onOpenChange, payment, onSuccess 
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payment) return;
+    if (!payment && !extra) return;
     if (!file) {
       toast.error('Please select a file to upload');
       return;
@@ -53,21 +55,26 @@ export function UploadScreenshotDialog({ open, onOpenChange, payment, onSuccess 
 
       const screenshotUrl = uploadData.url || uploadData.data?.url;
 
-      // 2. Call the verify payment endpoint with the screenshot URL
-      const targetPaymentId = (payment as any).payment_id || (payment as any).paymentId;
-      const verifyRes = await authFetch(`/api/payments/${targetPaymentId}/verify`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          screenshotUrl,
-          utrNumber: utrNumber.trim() || 'Not provided',
-          paymentStatus: 'Screenshot Received',
-        }),
-      });
+      const reference = utrNumber.trim() || 'Not provided';
+      // 2. Attach the screenshot to whatever is being paid
+      if (extra) {
+        await extra.save(screenshotUrl, reference);
+      } else {
+        const targetPaymentId = (payment as any).payment_id || (payment as any).paymentId;
+        const verifyRes = await authFetch(`/api/payments/${targetPaymentId}/verify`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            screenshotUrl,
+            utrNumber: reference,
+            paymentStatus: 'Screenshot Received',
+          }),
+        });
 
-      const verifyData = await verifyRes.json();
-      if (!verifyRes.ok) {
-        throw new Error(verifyData.error || 'Failed to update payment status');
+        const verifyData = await verifyRes.json();
+        if (!verifyRes.ok) {
+          throw new Error(verifyData.error || 'Failed to update payment status');
+        }
       }
 
       toast.success('Screenshot uploaded successfully!');
@@ -91,7 +98,7 @@ export function UploadScreenshotDialog({ open, onOpenChange, payment, onSuccess 
         <DialogHeader>
           <DialogTitle>Upload Payment Screenshot</DialogTitle>
           <DialogDescription>
-            Upload a payment screenshot for {(payment as any)?.client_name || 'this client'} {(payment as any)?.installment_label ? `(${(payment as any).installment_label})` : ''}.
+            Upload a payment screenshot for {extra?.clientName || (payment as any)?.client_name || 'this client'} {extra ? `(${extra.label})` : (payment as any)?.installment_label ? `(${(payment as any).installment_label})` : ''}.
           </DialogDescription>
         </DialogHeader>
         

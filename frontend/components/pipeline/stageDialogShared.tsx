@@ -53,6 +53,45 @@ export const SERVICE_NOTE_OPTIONS = [
   'Others',
 ] as const;
 
+/**
+ * Stored names keep the "Only" prefix because saved leads, the backend and n8n match
+ * on it. People see the short name. Also works on a comma-separated list.
+ */
+export function serviceLabel(name?: string | null) {
+  return (name ?? '').replace(/\bonly[\s-]*(space|editing|marketing)\b/gi, (_, word: string) =>
+    word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+  );
+}
+
+/** Reads "1.5", "1.5 hours", "90 min" or "1 hr 30 min" as hours. '' when it is not a duration. */
+export function durationInHours(value?: string | number | null): string {
+  const text = String(value ?? '').trim().toLowerCase();
+  if (!text || text.includes(':')) return '';
+  const hours = text.match(/([\d.]+)\s*h/);
+  const minutes = text.match(/([\d.]+)\s*m/);
+  let total = 0;
+  if (hours || minutes) total = Number(hours?.[1] ?? 0) + Number(minutes?.[1] ?? 0) / 60;
+  else {
+    const plain = parseFloat(text);
+    total = plain > 12 ? plain / 60 : plain;
+  }
+  return Number.isFinite(total) && total > 0 ? String(Math.round(total * 100) / 100) : '';
+}
+
+/** The one duration of a proposal set. Older proposals only have studio or record time. */
+export function agreedHours(set?: any): string {
+  return (
+    durationInHours(set?.totalHours ?? set?.total_hours) ||
+    durationInHours(set?.studioTime ?? set?.studio_time) ||
+    durationInHours(set?.recordTime ?? set?.record_time)
+  );
+}
+
+export const hoursText = (hours: string) => (hours ? `${hours} ${Number(hours) === 1 ? 'hour' : 'hours'}` : '');
+
+/** First number in "2 cameras", or '' */
+export const cameraCount = (value?: string | number | null) => String(value ?? '').match(/\d+/)?.[0] ?? '';
+
 export const DELIVERABLE_FIELDS = [
   { key: 'podcastEdit', payloadKey: 'podcast_edit', label: 'Podcast Edit' },
   { key: 'reelEdit', payloadKey: 'reel_edit', label: 'Reel Edit' },
@@ -72,27 +111,27 @@ export const SERVICE_CONFIGS: Record<string, ServiceConfig> = {
   'Podcast': {
     hasQuantity: true,
     quantityLabel: 'Number of Podcasts',
-    fields: ['recordTime', 'studioTime', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
+    fields: ['recordTime', 'studioTime', 'teleprompter', 'bts', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
   },
   'Solo content shoot': {
     hasQuantity: true,
     quantityLabel: 'Number of Solo shoots',
-    fields: ['recordTime', 'studioTime', 'reelEdit', 'teaserEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
+    fields: ['recordTime', 'studioTime', 'teleprompter', 'bts', 'reelEdit', 'teaserEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
   },
   'Outdoor shoot': {
     hasQuantity: true,
     quantityLabel: 'Number of Outdoor shoots',
-    fields: ['recordTime', 'studioTime', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
+    fields: ['recordTime', 'studioTime', 'teleprompter', 'bts', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
   },
   'Product': {
     hasQuantity: true,
     quantityLabel: 'Number of Product shoots',
-    fields: ['recordTime', 'studioTime', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
+    fields: ['recordTime', 'studioTime', 'teleprompter', 'bts', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
   },
   'Fashion': {
     hasQuantity: true,
     quantityLabel: 'Number of Fashion shoots',
-    fields: ['recordTime', 'studioTime', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
+    fields: ['recordTime', 'studioTime', 'teleprompter', 'bts', 'podcastEdit', 'reelEdit', 'teaserEdit', 'thumbnailEdit', 'longFormatVideo', 'longFormatDuration', 'shortFormatVideo', 'shortFormatDuration', 'camera'],
   },
   'Only editing': {
     hasQuantity: true,
@@ -109,7 +148,7 @@ export const SERVICE_CONFIGS: Record<string, ServiceConfig> = {
     // shootStartTime, shootEndTime, totalHours, studioName are rendered with
     // custom UI in SendProposalDialog (time pickers + dropdown) and are listed
     // here so the dialog knows they belong to this service.
-    fields: ['studioTime', 'shootStartTime', 'shootEndTime', 'totalHours', 'studioName'],
+    fields: ['shootStartTime', 'shootEndTime', 'totalHours', 'studioName'],
   },
   'Others': {
     hasQuantity: false,

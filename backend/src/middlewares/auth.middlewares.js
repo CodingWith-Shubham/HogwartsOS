@@ -41,6 +41,10 @@ export const verifyJWTOrN8N = asyncHandler(async (req, res, next) => {
   return verifyJWT(req, res, next);
 });
 
+/** Use after verifyJWT. */
+export const requireRole = (...roles) => (req, res, next) =>
+  next(roles.includes(req.user?.role) ? undefined : new ApiError(403, "You do not have access to this"));
+
 export const verifyN8n = (req, res, next) => {
   const apiKey = req.header('x-api-key') || req.header('x-n8n-secret'); 
   if (!apiKey || apiKey !== process.env.N8N_SECRET) {

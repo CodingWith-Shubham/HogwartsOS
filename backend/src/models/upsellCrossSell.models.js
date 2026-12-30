@@ -75,6 +75,30 @@ const upsellCrossSellSchema = new Schema({
         type: String,
         default: "yes"
     },
+    // Which earlier work this sale belongs to. linkedId is a shootId for "shoot",
+    // another UpsellCrossSell id for "sale", and the client's leadId for "original".
+    linkedType: {
+        type: String,
+        enum: ["", "original", "sale", "shoot"],
+        default: ""
+    },
+    linkedId: {
+        type: String,
+        default: ""
+    },
+    linkedLabel: {
+        type: String,
+        default: ""
+    },
+    proposalSentAt: {
+        type: String,
+        default: ""
+    },
+    // Name or number of the episode this sale is for, as the team says it.
+    episodeName: {
+        type: String,
+        default: ""
+    },
     // When true: skip shoot_scheduled / shoot_done and go payment_done → editing.
     // Determined at initiation time from the selected services (or an explicit flag).
     editingOnly: {

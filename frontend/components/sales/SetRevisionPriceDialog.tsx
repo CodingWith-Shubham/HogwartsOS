@@ -66,14 +66,13 @@ export function SetRevisionPriceDialog({
     setSubmitting(true);
     try {
       // 1. Update project in database
-      const response = await authFetch(`/api/editing/projects/${project.editId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          extraRevisionCost: additionalCost,
-          addonPaymentStatus: 'price_set',
-        }),
-      });
+      const save = (body: Record<string, unknown>) =>
+        authFetch('/api/editing', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: project.editId, ...body }),
+        });
+      const response = await save({ extraRevisionCost: additionalCost, addonPaymentStatus: 'price_set' });
 
       if (!response.ok) {
         const data = await response.json();
@@ -88,6 +87,10 @@ export function SetRevisionPriceDialog({
         revision_count: project.revisionCount,
         additional_cost: additionalCost,
         bank_account: bankAccount,
+      }).catch(async (error) => {
+        // The client never got it, so put the old price back and let sales try again.
+        await save({ extraRevisionCost: project.extraRevisionCost || '0', addonPaymentStatus: project.addonPaymentStatus || 'pending' });
+        throw error;
       });
 
       toast.success('Revision price set and client notified!');

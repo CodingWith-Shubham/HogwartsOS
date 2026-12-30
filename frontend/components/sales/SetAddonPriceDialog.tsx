@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -27,6 +27,7 @@ interface SetAddonPriceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   shoot: Shoot | null;
+  clientEmail: string;
   onSuccess: () => void;
 }
 
@@ -34,11 +35,17 @@ export function SetAddonPriceDialog({
   open,
   onOpenChange,
   shoot,
+  clientEmail,
   onSuccess,
 }: SetAddonPriceDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const [additionalCost, setAdditionalCost] = useState('');
   const [bankAccount, setBankAccount] = useState<'ICICI Bank' | 'Axis Bank'>('ICICI Bank');
+
+  // Start from this shoot's own price, never one typed for another shoot.
+  useEffect(() => {
+    if (open) setAdditionalCost(Number(shoot?.additionalCost) > 0 ? String(shoot?.additionalCost) : '');
+  }, [open, shoot]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -54,18 +61,21 @@ export function SetAddonPriceDialog({
       return;
     }
 
+    if (!clientEmail) {
+      toast.error('This client has no email address', { description: 'Add one to the client, then send the price.' });
+      return;
+    }
+
     setSubmitting(true);
     try {
       // 1. Update shoot in database
-      const response = await authFetch(`/api/shoots`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shootId: shoot.shootId,
-          additionalCost: additionalCost,
-          addonPaymentStatus: 'price_set',
-        }),
-      });
+      const save = (body: Record<string, unknown>) =>
+        authFetch(`/api/shoots`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ shootId: shoot.shootId, ...body }),
+        });
+      const response = await save({ additionalCost, addonPaymentStatus: 'price_set' });
 
       if (!response.ok) {
         const data = await response.json();
@@ -76,21 +86,25 @@ export function SetAddonPriceDialog({
       await postWebhook('/send-addon-payment-link', {
         shoot_id: shoot.shootId,
         client_name: shoot.clientName,
-        client_email: shoot.emailId || '',
+        client_email: clientEmail,
         extra_camera: shoot.extraCamera || '0',
         extra_teleprompter: shoot.extraTeleprompter || '0',
         extra_duration_hours: shoot.extraDurationHours || '0',
         additional_cost: additionalCost,
         bank_account: bankAccount,
+      }).catch(async (error) => {
+        // The client never got it, so put the old price back and let sales try again.
+        await save({ additionalCost: shoot.additionalCost || '0', addonPaymentStatus: shoot.addonPaymentStatus || 'pending' });
+        throw error;
       });
 
-      toast.success('Addon price set and client notified!');
+      toast.success('Payment link sent to the client');
       setAdditionalCost('');
       setBankAccount('ICICI Bank');
       onOpenChange(false);
       onSuccess();
     } catch (error) {
-      toast.error('Failed to set addon price', {
+      toast.error('The payment link was not sent', {
         description: error instanceof Error ? error.message : 'Unknown error',
       });
     } finally {
@@ -102,9 +116,9 @@ export function SetAddonPriceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Set Addon Price</DialogTitle>
+          <DialogTitle>Price the extras</DialogTitle>
           <DialogDescription>
-            Set the price for the additional equipment or time used during the shoot for {shoot?.clientName}.
+            {shoot?.clientName} gets an email with this amount and how to pay it.
           </DialogDescription>
         </DialogHeader>
 
@@ -127,7 +141,7 @@ export function SetAddonPriceDialog({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="additionalCost">Additional Cost (₹)</Label>
+            <Label htmlFor="additionalCost">Amount in ₹</Label>
             <Input
               id="additionalCost"
               type="number"
@@ -138,7 +152,7 @@ export function SetAddonPriceDialog({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="bankAccount">Bank Account *</Label>
+            <Label htmlFor="bankAccount">Bank account</Label>
             <Select value={bankAccount} onValueChange={(val: 'ICICI Bank' | 'Axis Bank') => setBankAccount(val)}>
               <SelectTrigger id="bankAccount">
                 <SelectValue />
@@ -160,7 +174,7 @@ export function SetAddonPriceDialog({
             </Button>
             <Button type="submit" disabled={submitting}>
               {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Save & Send Link
+              Send payment link
             </Button>
           </DialogFooter>
         </form>

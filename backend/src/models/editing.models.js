@@ -58,9 +58,11 @@ const editProjectSchema = new Schema({
     deadlineAt: { type: String, default: "" },
     deadlineNotified: { type: String, default: "false" },
     finalDelivered: { type: Boolean, default: false },
+    finalDeliveredAt: { type: String, default: "" },
     reelEdit: { type: String, default: "0" },
     managerComment: { type: String, default: "" },
     addonPaymentStatus: { type: String, default: "" },
+    addonPricedAt: { type: String, default: "" },
     addonScreenshot: { type: String, default: "" },
     addonUtr: { type: String, default: "" },
     addonVerifiedBy: { type: String, default: "" },
@@ -69,6 +71,7 @@ const editProjectSchema = new Schema({
     // TAT Reminder tracking timestamps
     dataLinkSharedAt: { type: String, default: "" },
     draftSentToClientAt: { type: String, default: "" },
+    draftResentAt: { type: String, default: "" },
     clientReviewedAt: { type: String, default: "" },
     clientSatisfiedAt: { type: String, default: "" },
 
@@ -168,6 +171,7 @@ const editingTaskSchema = new Schema({
         default: "0"
     },
     addonPaymentStatus: { type: String, default: "" },
+    addonPricedAt: { type: String, default: "" },
     addonScreenshot: { type: String, default: "" },
     addonUtr: { type: String, default: "" },
     addonVerifiedBy: { type: String, default: "" },
@@ -184,6 +188,7 @@ const editingTaskSchema = new Schema({
         type: Boolean,
         default: false
     },
+    finalDeliveredAt: { type: String, default: "" },
     finalDelivered: {
         type: Boolean,
         default: false
@@ -208,6 +213,7 @@ const editingTaskSchema = new Schema({
     // TAT Reminder tracking timestamps
     dataLinkSharedAt: { type: String, default: "" },
     draftSentToClientAt: { type: String, default: "" },
+    draftResentAt: { type: String, default: "" },
     clientReviewedAt: { type: String, default: "" },
     clientSatisfiedAt: { type: String, default: "" },
 
@@ -223,6 +229,25 @@ const editingTaskSchema = new Schema({
     // Correction/Revision segregation tracking
     correctionCount: { type: Number, default: 0 }
 }, { timestamps: true });
+
+const isDelivered = (doc) => doc?.finalDelivered === true || ["Completed", "Delivered"].includes(doc?.status);
+
+/** Notes when work was first delivered, whichever screen or workflow marked it. */
+const stampDelivery = (schema) => {
+    schema.pre("save", function () {
+        if (isDelivered(this) && !this.finalDeliveredAt) this.finalDeliveredAt = new Date().toISOString();
+    });
+    schema.pre("findOneAndUpdate", async function () {
+        const update = this.getUpdate() || {};
+        if (!isDelivered(update) && !isDelivered(update.$set)) return;
+        const existing = await this.model.findOne(this.getQuery()).select("finalDeliveredAt status finalDelivered").lean();
+        // Older work was delivered before dates were kept. Do not date it today.
+        if (!existing || existing.finalDeliveredAt || isDelivered(existing)) return;
+        this.set("finalDeliveredAt", new Date().toISOString());
+    });
+};
+stampDelivery(editProjectSchema);
+stampDelivery(editingTaskSchema);
 
 export const EditProject = mongoose.model("EditProject", editProjectSchema);
 export const EditingTask = mongoose.model("EditingTask", editingTaskSchema);

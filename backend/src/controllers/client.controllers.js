@@ -10,6 +10,8 @@ import { ClientProfile } from "../models/clientProfile.models.js";
 import { MarketingTask } from "../models/marketing.models.js";
 import { UpsellCrossSell } from "../models/upsellCrossSell.models.js";
 import { asyncHandler } from "../utils/async-handler.js";
+import { isVerifiedPayment } from "../utils/payments.js";
+import { leadProgress } from "../utils/progress.js";
 
 const getClients = asyncHandler(async (req, res) => {
     const user = req.user;
@@ -71,13 +73,12 @@ const getClients = asyncHandler(async (req, res) => {
     const paymentMap = new Map();
     // A lead becomes a CLIENT only after its first installment payment is
     // verified by the sales rep. Track which leads have a verified payment.
-    const VERIFIED_PAYMENT_STATUSES = ["Payment Verified", "Payment Confirmed", "Confirmed", "Cash Received", "Payment Completed"];
     const verifiedPaymentLeadIds = new Set();
     payments.forEach(p => {
         // Upsell/cross-sell payments belong to the parallel pipeline — never
         // surface them as the original lead's payment status.
         if (p.upsellCrossSellId) return;
-        if (VERIFIED_PAYMENT_STATUSES.includes((p.paymentStatus || "").trim())) {
+        if (isVerifiedPayment(p)) {
             verifiedPaymentLeadIds.add(p.leadId);
         }
         // Only set if not already set — keeps the most recent payment per lead
@@ -96,10 +97,13 @@ const getClients = asyncHandler(async (req, res) => {
         ]
     }).select("email phone profileImage").lean();
 
+    const progress = await leadProgress(filteredLeads, payments);
+
     const result = filteredLeads.map(l => {
         const obj = typeof l.toObject === 'function' ? l.toObject() : { ...l };
         obj.id = l._id.toString();
         obj.payment = paymentMap.get(l.leadId) || null;
+        obj.progress = progress.get(l.leadId) || "";
         obj.hasVerifiedPayment = verifiedPaymentLeadIds.has(l.leadId);
         if (obj.deliverable_sets && (!obj.deliverableSets || obj.deliverableSets.length === 0)) {
             obj.deliverableSets = obj.deliverable_sets;

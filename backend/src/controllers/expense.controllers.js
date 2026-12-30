@@ -2,28 +2,41 @@ import { Expense } from "../models/expense.models.js";
 import { ApiResponse } from "../utils/api-response.js";
 import { asyncHandler } from "../utils/async-handler.js";
 import { ApiError } from "../utils/api-error.js";
+import { rangeFrom, today } from "../utils/dates.js";
+import { expensesInPeriod } from "../utils/finance.js";
+
+const RECURRENCES = ["one-time", "weekly", "monthly", "yearly"];
+
+const readRecurrence = ({ recurrence = "one-time", endDate }) => {
+    if (!RECURRENCES.includes(recurrence)) {
+        throw new ApiError(400, `recurrence must be one of: ${RECURRENCES.join(", ")}`);
+    }
+    return { recurrence, endDate: recurrence !== "one-time" && endDate ? new Date(endDate) : null };
+};
 
 const getAllExpenses = asyncHandler(async (req, res) => {
-    const { startDate, endDate, category } = req.query;
+    const { category } = req.query;
+    const { from, to } = rangeFrom(req.query);
 
-    let filter = {};
-    if (startDate || endDate) {
-        filter.date = {};
-        if (startDate) filter.date.$gte = new Date(startDate);
-        if (endDate) {
-            const end = new Date(endDate);
-            end.setHours(23, 59, 59, 999);
-            filter.date.$lte = end;
-        }
-    }
-    
+    const filter = {};
     if (category && category !== 'all') {
         filter.category = category;
     }
 
-    const expenses = await Expense.find(filter).sort({ date: -1 });
+    const saved = await Expense.find(filter).sort({ date: -1 }).lean();
+    const day = today();
+    const inPeriod = new Map(
+        expensesInPeriod({ expenses: saved, from, to, day }).map((row) => [String(row.expense._id), row])
+    );
+    // Without dates, keep expenses that start later in the list, at no cost yet.
+    const expenses = saved
+        .filter((expense) => inPeriod.has(String(expense._id)) || (!from && !to))
+        .map((expense) => {
+            const row = inPeriod.get(String(expense._id));
+            return { ...expense, timesDue: row?.dates.length ?? 0, periodTotal: row?.total ?? 0 };
+        });
 
-    const totalExpense = expenses.reduce((sum, exp) => sum + exp.amount, 0);
+    const totalExpense = expenses.reduce((sum, exp) => sum + exp.periodTotal, 0);
 
     return res.status(200).json(new ApiResponse(200, {
         expenses,
@@ -35,7 +48,8 @@ const getAllExpenses = asyncHandler(async (req, res) => {
 
 const createExpense = asyncHandler(async (req, res) => {
     const { amount, category, description, date } = req.body;
-    
+    const { recurrence, endDate } = readRecurrence(req.body);
+
     if (!amount || !category || !date) {
         throw new ApiError(400, "Amount, category, and date are required");
     }
@@ -45,6 +59,8 @@ const createExpense = asyncHandler(async (req, res) => {
         category,
         description,
         date: new Date(date),
+        recurrence,
+        endDate,
         recordedBy: req.user?.name || req.user?.email || "System"
     });
 
@@ -64,6 +80,12 @@ const updateExpense = asyncHandler(async (req, res) => {
     if (category !== undefined) expense.category = category;
     if (description !== undefined) expense.description = description;
     if (date !== undefined) expense.date = new Date(date);
+
+    if (req.body.recurrence !== undefined || req.body.endDate !== undefined) {
+        const next = readRecurrence({ recurrence: expense.recurrence, endDate: expense.endDate, ...req.body });
+        expense.recurrence = next.recurrence;
+        expense.endDate = next.endDate;
+    }
 
     await expense.save();
 

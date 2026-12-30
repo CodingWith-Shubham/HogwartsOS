@@ -24,7 +24,7 @@ export async function GET(request: Request) {
 
     const data = await res.json();
     if (res.ok && data.success) {
-      return NextResponse.json({ payments: data.data.payments || [] });
+      return NextResponse.json({ payments: data.data.payments || [], openExtras: data.data.openExtras || [] });
     }
     return NextResponse.json({ payments: [] });
   } catch (error) {

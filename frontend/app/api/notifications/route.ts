@@ -1,3 +1,4 @@
+import { addonStatus, billableAddons } from '@/lib/shoot-addons';
 import { NextResponse } from 'next/server';
 import type { Lead, Shoot, EditingProject } from '@/lib/sheets/types';
 import { getAuthenticatedUser, getAccessToken } from '@/lib/auth-server';
@@ -111,10 +112,17 @@ export async function GET() {
             }
         }
         
-        if (shoot.addonScreenshot && (!shoot.addonPaymentStatus || shoot.addonPaymentStatus.toLowerCase() !== 'verified')) {
-            if (isAdminOrSuper || isAssignedSales) {
-                notifications.push({ id: `shoot-addon-${shoot.shootId}`, area: 'sales', title: 'Shoot Addon Payment needs verification', message: `An addon payment screenshot for ${shoot.clientName} has been uploaded.`, href: isAdminOrSuper ? '/manager' : '/sales', priority: 'urgent' });
-            }
+        const extras = billableAddons([shoot]).length > 0 ? addonStatus(shoot) : null;
+        if ((extras === 'screenshot_received' || extras === 'pending') && (isAdminOrSuper || isManagerRole || isAssignedSales)) {
+            const paid = extras === 'screenshot_received';
+            notifications.push({
+                id: `shoot-addon-${extras}-${shoot.shootId}`,
+                area: 'sales',
+                title: paid ? 'Extra equipment payment to verify' : 'Extra equipment needs a price',
+                message: paid ? `${shoot.clientName} sent a payment screenshot.` : `Extras were used on the shoot for ${shoot.clientName}.`,
+                href: isAssignedSales ? '/sales?tab=payments' : '/manager?tab=extra_equipment',
+                priority: paid ? 'urgent' : 'normal',
+            });
         }
     });
 

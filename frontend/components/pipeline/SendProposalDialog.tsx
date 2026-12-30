@@ -22,6 +22,11 @@ import {
   SERVICE_NOTE_OPTIONS,
   DELIVERABLE_FIELDS,
   SERVICE_CONFIGS,
+  agreedHours,
+  cameraCount,
+  durationInHours,
+  hoursText,
+  serviceLabel,
   STUDIO_NAME_OPTIONS,
   TimeOfDaySelect,
   calculateEndTime,
@@ -50,60 +55,68 @@ export interface SendProposalDialogProps {
   onSuccess?: () => void | Promise<void>;
 }
 
-type DeliverableSet = {
-  reelEdit: string;
-  longFormatVideo: string;
-  shortFormatVideo: string;
-  teaserEdit: string;
-  thumbnailEdit: string;
-  longFormatDuration: string;
-  shortFormatDuration: string;
-  camera: string;
-  recordTime: string;
-  studioTime: string;
-  // new marketing fields
-  months?: string;
-  posts?: string;
-  socialMediaHandles?: string;
-  marketingNotes?: string;
-  // Only space fields
-  shootStartTime?: string;
-  shootEndTime?: string;
-  totalHours?: string;
-  studioName?: string;
-  // reference
-  serviceName?: string;
-};
+const SET_FIELDS = [
+  'podcastEdit',
+  'reelEdit',
+  'longFormatVideo',
+  'shortFormatVideo',
+  'teaserEdit',
+  'thumbnailEdit',
+  'longFormatDuration',
+  'shortFormatDuration',
+  'camera',
+  'teleprompter',
+  'bts',
+  'recordTime',
+  'studioTime',
+  // The booking length. Typed for Only space, worked out from studio time for recordings.
+  'totalHours',
+  'months',
+  'posts',
+  'socialMediaHandles',
+  'marketingNotes',
+  'shootStartTime',
+  'shootEndTime',
+  'studioName',
+] as const;
+
+type SetField = (typeof SET_FIELDS)[number];
+type DeliverableSet = Record<SetField, string> & { serviceName: string };
 
 type ServiceData = {
   quantity: string;
   sets: DeliverableSet[];
 };
 
-const createEmptySet = (serviceName: string, defaults?: any): DeliverableSet => {
-  const fb = defaults || {};
+const EDITING = 'Only editing';
+const EDIT_QUANTITIES = DELIVERABLE_FIELDS.map((f) => f.key);
+const EDIT_FIELDS: SetField[] = [...EDIT_QUANTITIES, 'longFormatDuration', 'shortFormatDuration'];
+
+/** Services filmed by the studio. Their editing stays with the recording, so the editor gets it with the footage. */
+const isRecording = (service: string) => Boolean(SERVICE_CONFIGS[service]?.fields.includes('camera'));
+
+const hasEdits = (set: any) => EDIT_QUANTITIES.some((key) => Number(normalizeQuantity(set?.[key] || '0')) > 0);
+
+/** Builds a form set from a saved one. Unused quantities show blank rather than 0. */
+const toSet = (serviceName: string, saved: any = {}, fallback: any = {}): DeliverableSet => {
+  const read = (key: SetField) => {
+    const snake = key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+    const value = String(saved?.[key] ?? saved?.[snake] ?? fallback?.[key] ?? '').trim();
+    return value === '0' ? '' : value;
+  };
   return {
-    reelEdit: fb.reelEdit || '',
-    longFormatVideo: fb.longFormatVideo || '',
-    shortFormatVideo: fb.shortFormatVideo || '',
-    teaserEdit: fb.teaserEdit || '',
-    thumbnailEdit: fb.thumbnailEdit || '',
-    longFormatDuration: fb.longFormatDuration || '',
-    shortFormatDuration: fb.shortFormatDuration || '',
-    camera: fb.camera || '',
-    recordTime: fb.recordTime || '',
-    studioTime: fb.studioTime || '',
-    months: fb.months || '',
-    posts: fb.posts || '',
-    socialMediaHandles: fb.socialMediaHandles || '',
-    marketingNotes: fb.marketingNotes || '',
-    // Only space
-    shootStartTime: fb.shootStartTime || '',
-    shootEndTime: fb.shootEndTime || '',
-    totalHours: fb.totalHours || '',
-    studioName: fb.studioName || '',
+    ...(Object.fromEntries(SET_FIELDS.map((key) => [key, read(key)])) as Record<SetField, string>),
+    camera: cameraCount(read('camera')),
+    studioTime: read('studioTime') || hoursText(agreedHours(saved) || agreedHours(fallback)),
+    totalHours: agreedHours(saved) || agreedHours(fallback),
     serviceName,
   };
+};
+
+/** "1.5" becomes "1.5 hours". Anything else stays as typed. */
+const timeText = (value: string) => {
+  const text = value.trim();
+  return /^[\d.]+$/.test(text) ? hoursText(durationInHours(text)) : text;
 };
 
 export function SendProposalDialog({
@@ -133,72 +146,48 @@ export function SendProposalDialog({
     }
     if (initializedForRef.current === lead.leadId) return;
 
-    const initialServices = defaults?.serviceNotes?.length ? defaults.serviceNotes : (lead.servicePitched ? [lead.servicePitched] : []);
+    const initialServices = defaults?.serviceNotes?.length ? defaults.serviceNotes : (lead.servicePitched || '').split(',').map(s => s.trim());
     const servicesToUse = initialServices.filter(s => SERVICE_NOTE_OPTIONS.includes(s as any));
-    
+
+    const savedSets: any[] = lead.deliverableSets ?? [];
+    const nameOf = (set: any) => set.serviceName || set.service_name;
+    // Old proposals saved sets without a service name. They belong to the first service.
+    const unnamed = savedSets.length > 0 && savedSets.every((set) => !nameOf(set));
+
+    const initialData: Record<string, ServiceData> = {};
+    servicesToUse.forEach((service, position) => {
+      if (!SERVICE_CONFIGS[service]) return;
+      const saved = unnamed ? (position === 0 ? savedSets : []) : savedSets.filter((set) => nameOf(set) === service);
+      const sets = (saved.length > 0 ? saved : [{}]).map((set, i) =>
+        toSet(service, set, savedSets.length === 0 && position === 0 && i === 0 ? defaults : {})
+      );
+      initialData[service] = { quantity: String(sets.length), sets };
+    });
+
+    // Editing now belongs to the recording it is for, and switches on only with Editing.
+    const recording = servicesToUse.find(isRecording);
+    const anyEdits = Object.values(initialData).some((data) => data.sets.some(hasEdits));
+    if (anyEdits && !servicesToUse.includes(EDITING)) {
+      servicesToUse.push(EDITING);
+      initialData[EDITING] = { quantity: '1', sets: [toSet(EDITING)] };
+    }
+    if (recording && initialData[EDITING]) {
+      const target = initialData[recording].sets[0];
+      initialData[EDITING].sets.forEach((set) =>
+        EDIT_FIELDS.forEach((key) => {
+          const sum = Number(normalizeQuantity(target[key] || '0')) + Number(normalizeQuantity(set[key] || '0'));
+          target[key] = key.endsWith('Duration') ? target[key] || set[key] : sum > 0 ? String(sum) : '';
+        })
+      );
+      initialData[EDITING] = { quantity: '1', sets: [toSet(EDITING)] };
+    }
+
     setProposalForm({
       clientEmail: lead.clientEmail || '',
       cost: lead.cost || '',
       serviceNotes: servicesToUse,
       salesNotes: defaults?.salesNotes ?? '',
     });
-
-    const initialData: Record<string, ServiceData> = {};
-
-    servicesToUse.forEach(service => {
-      const config = SERVICE_CONFIGS[service];
-      if (!config) return;
-      
-      let setsToUse = [createEmptySet(service, defaults)];
-      let quantity = '1';
-
-      if (lead.deliverableSets && lead.deliverableSets.length > 0) {
-        // Find sets for this specific service
-        const setsForService = lead.deliverableSets.filter((set: any) => 
-          (set.serviceName || set.service_name) === service
-        );
-
-        // Fallback for legacy data: if this is the first service and no sets have a serviceName, 
-        // assign all sets to this first service.
-        const allSetsHaveNoService = lead.deliverableSets.every((set: any) => !set.serviceName && !set.service_name);
-        
-        const applicableSets = setsForService.length > 0 
-          ? setsForService 
-          : (allSetsHaveNoService && Object.keys(initialData).length === 0 ? lead.deliverableSets : []);
-
-        if (applicableSets.length > 0) {
-          quantity = String(applicableSets.length);
-          setsToUse = applicableSets.map((set: any, idx: number) => {
-            const fb = idx === 0 ? defaults : {};
-            return {
-              reelEdit: set.reelEdit || set.reel_edit || fb?.reelEdit || '',
-              longFormatVideo: set.longFormatVideo || set.long_format_video || fb?.longFormatVideo || '',
-              shortFormatVideo: set.shortFormatVideo || set.short_format_video || fb?.shortFormatVideo || '',
-              teaserEdit: set.teaserEdit || set.teaser_edit || fb?.teaserEdit || '',
-              thumbnailEdit: set.thumbnailEdit || set.thumbnail_edit || fb?.thumbnailEdit || '',
-              longFormatDuration: set.longFormatDuration || set.long_format_duration || fb?.longFormatDuration || '',
-              shortFormatDuration: set.shortFormatDuration || set.short_format_duration || fb?.shortFormatDuration || '',
-              camera: set.camera || fb?.camera || '',
-              recordTime: set.recordTime || set.record_time || fb?.recordTime || '',
-              studioTime: set.studioTime || set.studio_time || fb?.studioTime || '',
-              months: set.months || fb?.months || '',
-              posts: set.posts || fb?.posts || '',
-              socialMediaHandles: set.socialMediaHandles || set.social_media_handles || fb?.socialMediaHandles || '',
-              marketingNotes: set.marketingNotes || set.marketing_notes || fb?.marketingNotes || '',
-              // Only space fields
-              shootStartTime: set.shootStartTime || set.shoot_start_time || fb?.shootStartTime || '',
-              shootEndTime: set.shootEndTime || set.shoot_end_time || fb?.shootEndTime || '',
-              totalHours: set.totalHours || set.total_hours || fb?.totalHours || '',
-              studioName: set.studioName || set.studio_name || fb?.studioName || '',
-              serviceName: service,
-            };
-          });
-        }
-      }
-
-      initialData[service] = { quantity, sets: setsToUse };
-    });
-
     setServiceDeliverables(initialData);
     initializedForRef.current = lead.leadId;
   }, [open, lead, defaults]);
@@ -212,7 +201,7 @@ export function SendProposalDialog({
       setServiceDeliverables(prevDelivs => {
         const newDelivs = { ...prevDelivs };
         if (checked && !newDelivs[option]) {
-          newDelivs[option] = { quantity: '1', sets: [createEmptySet(option)] };
+          newDelivs[option] = { quantity: '1', sets: [toSet(option)] };
         } else if (!checked && newDelivs[option]) {
           delete newDelivs[option];
         }
@@ -236,7 +225,7 @@ export function SendProposalDialog({
       
       let newSets = [...existing.sets];
       if (newSets.length < count) {
-        const extra = Array.from({ length: count - newSets.length }).map(() => createEmptySet(service));
+        const extra = Array.from({ length: count - newSets.length }).map(() => toSet(service));
         newSets = [...newSets, ...extra];
       } else {
         newSets = newSets.slice(0, count);
@@ -269,25 +258,38 @@ export function SendProposalDialog({
     });
   };
 
-  // Aggregate for display and final payload
-  const getAllSetsFlat = () => {
-    return Object.values(serviceDeliverables).flatMap(data => data.sets);
-  };
+  const editingSelected = proposalForm.serviceNotes.includes(EDITING);
+  const recordingSelected = proposalForm.serviceNotes.some(isRecording);
 
-  const flatSets = getAllSetsFlat();
+  // What is really being offered: no editing unless Editing is selected, and no
+  // separate editing package when it is attached to a recording.
+  const flatSets = proposalForm.serviceNotes
+    .filter((service) => serviceDeliverables[service] && !(service === EDITING && recordingSelected))
+    .flatMap((service) => serviceDeliverables[service].sets)
+    .map((set) => {
+      const next = { ...set };
+      EDIT_FIELDS.forEach((key) => {
+        if (!editingSelected) next[key] = '';
+        if (EDIT_QUANTITIES.includes(key as any)) next[key] = normalizeQuantity(next[key] || '0');
+      });
+      if (isRecording(set.serviceName)) {
+        const recordTime = timeText(set.recordTime);
+        const studioTime = timeText(set.studioTime);
+        // Schedule Shoot books this long, so it follows the studio time.
+        return { ...next, recordTime, studioTime, totalHours: durationInHours(studioTime) || durationInHours(recordTime) };
+      }
+      const isSpace = set.serviceName === 'Only space';
+      return { ...next, recordTime: '', studioTime: isSpace ? hoursText(set.totalHours) : '', totalHours: isSpace ? set.totalHours : '' };
+    });
 
+  const sumOf = (key: SetField) => String(flatSets.reduce((sum, set) => sum + Number(set[key]), 0));
   const aggregatedDeliverables = {
-    // Total podcastEdit is sum of podcastEdit fields from all sets OR quantity of podcast service
-    // Previously podcastEdit was just the quantity of podcasts.
-    podcastEdit: String(
-      (serviceDeliverables['Podcast'] ? Number(normalizeQuantity(serviceDeliverables['Podcast'].quantity)) : 0) +
-      flatSets.reduce((sum, set) => sum + Number(normalizeQuantity((set as any).podcastEdit || '0')), 0)
-    ),
-    reelEdit: String(flatSets.reduce((sum, set) => sum + Number(normalizeQuantity(set.reelEdit)), 0)),
-    longFormatVideo: String(flatSets.reduce((sum, set) => sum + Number(normalizeQuantity(set.longFormatVideo)), 0)),
-    shortFormatVideo: String(flatSets.reduce((sum, set) => sum + Number(normalizeQuantity(set.shortFormatVideo)), 0)),
-    teaserEdit: String(flatSets.reduce((sum, set) => sum + Number(normalizeQuantity(set.teaserEdit)), 0)),
-    thumbnailEdit: String(flatSets.reduce((sum, set) => sum + Number(normalizeQuantity(set.thumbnailEdit)), 0)),
+    podcastEdit: sumOf('podcastEdit'),
+    reelEdit: sumOf('reelEdit'),
+    longFormatVideo: sumOf('longFormatVideo'),
+    shortFormatVideo: sumOf('shortFormatVideo'),
+    teaserEdit: sumOf('teaserEdit'),
+    thumbnailEdit: sumOf('thumbnailEdit'),
     longFormatDuration: flatSets.map(s => s.longFormatDuration).filter(Boolean).join(', '),
     shortFormatDuration: flatSets.map(s => s.shortFormatDuration).filter(Boolean).join(', '),
   };
@@ -296,39 +298,28 @@ export function SendProposalDialog({
     e.preventDefault();
     if (!lead) return;
 
-    const parseDurationToMinutes = (val: string) => {
-      const s = String(val || '').toLowerCase().trim();
-      const num = parseFloat(s) || 0;
-      if (s.includes('min')) return num;
-      if (s.includes('hr') || s.includes('hour')) return num * 60;
-      return num > 12 ? num : num * 60;
-    };
-
-      for (const service of Object.keys(serviceDeliverables)) {
-        const data = serviceDeliverables[service];
-        for (let i = 0; i < data.sets.length; i++) {
-          const set = data.sets[i];
-          const recordMins = parseDurationToMinutes(set.recordTime);
-          const studioMins = parseDurationToMinutes(set.studioTime);
-          
-          if (recordMins > 0 && studioMins > 0 && studioMins < recordMins) {
-            toast.error(`${service} Set ${i + 1}: Studio Time (${set.studioTime || studioMins + ' min'}) cannot be less than Record Time (${set.recordTime || recordMins + ' min'}).`);
-            return;
-          }
-
-          const longFormatCount = Number(normalizeQuantity(set.longFormatVideo));
-          if (longFormatCount > 0 && !set.longFormatDuration?.trim()) {
-            toast.error(`${service} Set ${i + 1}: Long Format Duration is required since Long Format Video quantity is ${longFormatCount}.`);
-            return;
-          }
-
-          const shortFormatCount = Number(normalizeQuantity(set.shortFormatVideo));
-          if (shortFormatCount > 0 && !set.shortFormatDuration?.trim()) {
-            toast.error(`${service} Set ${i + 1}: Short Format Duration is required since Short Format Video quantity is ${shortFormatCount}.`);
-            return;
-          }
-        }
+    if (proposalForm.serviceNotes.length === 0) {
+      toast.error('Choose at least one service');
+      return;
+    }
+    for (const set of flatSets) {
+      const record = Number(durationInHours(set.recordTime));
+      const studio = Number(durationInHours(set.studioTime));
+      if (record > 0 && studio > 0 && studio < record) {
+        toast.error(`${serviceLabel(set.serviceName)}: studio time cannot be shorter than record time`);
+        return;
       }
+      const missing =
+        Number(set.longFormatVideo) > 0 && !set.longFormatDuration.trim()
+          ? 'long format video'
+          : Number(set.shortFormatVideo) > 0 && !set.shortFormatDuration.trim()
+            ? 'short format video'
+            : '';
+      if (missing) {
+        toast.error(`${serviceLabel(set.serviceName)}: add how long each ${missing} should be`);
+        return;
+      }
+    }
 
     const deliverablesPayload = Object.fromEntries(
       DELIVERABLE_FIELDS.map((field) => [
@@ -362,7 +353,7 @@ export function SendProposalDialog({
           client_name: lead.name,
           client_email: proposalForm.clientEmail,
           client_phone: lead.phoneNumber,
-          service_pitched: lead.servicePitched,
+          service_pitched: lead.servicePitched || serviceNotes,
           service_notes: serviceNotes,
           sales_notes: salesNotes,
           ...deliverablesPayload,
@@ -391,8 +382,6 @@ export function SendProposalDialog({
       setSubmittingProposal(false);
     }
   };
-
-  const childDeliverableFields = DELIVERABLE_FIELDS.filter(f => f.key !== 'podcastEdit');
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -423,12 +412,12 @@ export function SendProposalDialog({
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="service-notes">Service Notes</Label>
+                <Label htmlFor="service-notes">Services</Label>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline" className="w-full justify-start text-left font-normal border-input">
                       {proposalForm.serviceNotes.length > 0 
-                        ? proposalForm.serviceNotes.join(', ') 
+                        ? serviceLabel(proposalForm.serviceNotes.join(', '))
                         : <span className="text-muted-foreground">Select services</span>}
                     </Button>
                   </DropdownMenuTrigger>
@@ -440,7 +429,7 @@ export function SendProposalDialog({
                         onCheckedChange={(checked) => handleServiceNotesChange(checked, option)}
                         onSelect={(e) => e.preventDefault()}
                       >
-                        {option}
+                        {serviceLabel(option)}
                       </DropdownMenuCheckboxItem>
                     ))}
                   </DropdownMenuContent>
@@ -466,11 +455,13 @@ export function SendProposalDialog({
                 if (!config) return null;
                 const data = serviceDeliverables[service];
                 if (!data) return null;
+                // With a recording, editing quantities sit under the recording they are for.
+                if (service === EDITING && recordingSelected) return null;
 
                 return (
                   <div key={service} className="space-y-4 p-4 border rounded-md relative bg-card">
                     <h3 className="font-semibold text-md text-primary absolute top-0 -mt-3 left-4 bg-background px-2">
-                      {service} Details
+                      {serviceLabel(service)} details
                     </h3>
                     
                     {config.hasQuantity && (
@@ -493,13 +484,13 @@ export function SendProposalDialog({
                     {data.sets.map((set, index) => (
                       <div key={index} className="space-y-4 p-4 border rounded-md bg-muted/20 relative mt-4">
                         <h4 className="font-semibold text-sm text-muted-foreground absolute top-0 -mt-2.5 left-4 bg-background px-1">
-                          {data.sets.length > 1 ? `${service} ${index + 1} Deliverables` : 'Deliverables'}
+                          {data.sets.length > 1 ? `${serviceLabel(service)} ${index + 1}` : 'What is included'}
                         </h4>
                         
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2">
                           
                           {/* Render Dynamic Deliverable Fields */}
-                          {DELIVERABLE_FIELDS.filter(f => config.fields.includes(f.key)).map((field) => {
+                          {DELIVERABLE_FIELDS.filter(f => editingSelected && config.fields.includes(f.key)).map((field) => {
                             const durationKey = 'durationKey' in field ? field.durationKey as keyof DeliverableSet : null;
                             if (durationKey && config.fields.includes(durationKey)) {
                               const videoQty = Number(set[field.key as keyof DeliverableSet] || 0);
@@ -541,6 +532,7 @@ export function SendProposalDialog({
                                   step="1"
                                   value={set[field.key as keyof DeliverableSet] ?? ''}
                                   onChange={(e) => updateServiceSet(service, index, field.key, e.target.value)}
+                                  placeholder="0"
                                 />
                               </div>
                             );
@@ -585,41 +577,45 @@ export function SendProposalDialog({
                             </div>
                           )}
 
-                          <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3 pt-2 border-t mt-2">
-                            {config.fields.includes('camera') && (
-                              <div className="space-y-2">
-                                <Label htmlFor={`camera-${service}-${index}`}>Camera Setup</Label>
-                                <Input
-                                  id={`camera-${service}-${index}`}
-                                  value={set.camera || ''}
-                                  onChange={(e) => updateServiceSet(service, index, 'camera', e.target.value)}
-                                  placeholder="e.g. 2 cameras"
-                                />
-                              </div>
-                            )}
-                            {config.fields.includes('recordTime') && (
-                              <div className="space-y-2">
-                                <Label htmlFor={`record-time-${service}-${index}`}>Record Time</Label>
-                                <Input
-                                  id={`record-time-${service}-${index}`}
-                                  value={set.recordTime || ''}
-                                  onChange={(e) => updateServiceSet(service, index, 'recordTime', e.target.value)}
-                                  placeholder="e.g. 2 hours"
-                                />
-                              </div>
-                            )}
-                            {config.fields.includes('studioTime') && (
-                              <div className="space-y-2">
-                                <Label htmlFor={`studio-time-${service}-${index}`}>
-                                  {service === 'Outdoor shoot' || service === 'Fashion' ? 'Total Time' : 'Studio Time'}
-                                </Label>
-                                <Input
-                                  id={`studio-time-${service}-${index}`}
-                                  value={set.studioTime || ''}
-                                  onChange={(e) => updateServiceSet(service, index, 'studioTime', e.target.value)}
-                                  placeholder="e.g. 3 hours"
-                                />
-                              </div>
+                          <div className="grid grid-cols-1 gap-3 empty:hidden sm:col-span-2 sm:grid-cols-2">
+                            {isRecording(service) && (
+                              <>
+                                {([['recordTime', 'Record Time', 'e.g. 2 hours'], ['studioTime', service === 'Outdoor shoot' || service === 'Fashion' ? 'Total Time' : 'Studio Time', 'e.g. 3 hours']] as const).map(([key, label, example]) => (
+                                  <div className="space-y-2" key={key}>
+                                    <Label htmlFor={`${key}-${service}-${index}`}>{label}</Label>
+                                    <Input
+                                      id={`${key}-${service}-${index}`}
+                                      value={set[key]}
+                                      onChange={(e) => updateServiceSet(service, index, key, e.target.value)}
+                                      placeholder={example}
+                                    />
+                                  </div>
+                                ))}
+                                <div className="space-y-2">
+                                  <Label htmlFor={`camera-${service}-${index}`}>Cameras</Label>
+                                  <Input
+                                    id={`camera-${service}-${index}`}
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    value={set.camera}
+                                    onChange={(e) => updateServiceSet(service, index, 'camera', e.target.value)}
+                                    placeholder="1"
+                                  />
+                                </div>
+                                {([['teleprompter', 'Teleprompter'], ['bts', 'Behind the scenes']] as const).map(([key, label]) => (
+                                  <div className="space-y-2" key={key}>
+                                    <Label htmlFor={`${key}-${service}-${index}`}>{label}</Label>
+                                    <Select value={set[key] || 'No'} onValueChange={(value) => updateServiceSet(service, index, key, value)}>
+                                      <SelectTrigger id={`${key}-${service}-${index}`}><SelectValue /></SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="No">No</SelectItem>
+                                        <SelectItem value="Yes">Yes</SelectItem>
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                ))}
+                              </>
                             )}
                           </div>
 
@@ -705,14 +701,18 @@ export function SendProposalDialog({
               })}
             </div>
 
+            {recordingSelected && !editingSelected && (
+              <p className="text-sm text-muted-foreground">Recording only. Select Editing as well to add edits.</p>
+            )}
+
             {proposalForm.serviceNotes.length === 0 && (
                <div className="p-4 border rounded-md text-center text-muted-foreground bg-muted/20">
-                 Please select one or more services from &quot;Service Notes&quot; above to fill out deliverables.
+                 Choose one or more services above to fill in the details.
                </div>
             )}
 
             <p className="text-sm font-medium pt-2">
-              Total deliverables: {totalDeliverables(aggregatedDeliverables as any)}
+              Edits included: {totalDeliverables(aggregatedDeliverables as any)}
             </p>
             <div className="space-y-2">
               <Label htmlFor="cost">Cost in ₹</Label>

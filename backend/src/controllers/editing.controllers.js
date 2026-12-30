@@ -8,6 +8,8 @@ import { User } from "../models/user.models.js";
 import { Payment } from "../models/payment.models.js";
 import { asyncHandler } from "../utils/async-handler.js";
 import { sendPushNotification } from "../services/notification.service.js";
+import { episodeLabelsBySaleId } from "../utils/episode.js";
+import { paidSoFar } from "../utils/extras.js";
 
 const getEditingData = asyncHandler(async (req, res) => {
     const taskFilter = {};
@@ -83,9 +85,12 @@ const getEditingData = asyncHandler(async (req, res) => {
     const shootIds = [...new Set([...editProjects.map(p => p.shootId), ...editingTasks.map(t => t.shootId)])].filter(Boolean);
     const { Shoot } = await import("../models/shoot.models.js");
     const shoots = await Shoot.find({ shootId: { $in: shootIds } });
+    const episodeLabels = await episodeLabelsBySaleId(shoots.map(s => s.upsellCrossSellId));
     const shootMap = {};
     shoots.forEach(s => {
         shootMap[s.shootId] = {
+            episodeLabel: episodeLabels.get(s.upsellCrossSellId) || "",
+            upsellCrossSellId: s.upsellCrossSellId || "",
             shootDate: s.shootDate,
             shootStartTime: s.shootStartTime,
             shootEndTime: s.shootEndTime
@@ -96,6 +101,8 @@ const getEditingData = asyncHandler(async (req, res) => {
         const obj = p.toObject ? p.toObject() : p;
         obj.id = p._id ? p._id.toString() : obj._id;
         if (obj.shootId && shootMap[obj.shootId]) {
+            obj.episodeLabel = shootMap[obj.shootId].episodeLabel;
+            obj.upsellCrossSellId = shootMap[obj.shootId].upsellCrossSellId;
             obj.shootDate = shootMap[obj.shootId].shootDate;
             obj.shootStartTime = shootMap[obj.shootId].shootStartTime;
             obj.shootEndTime = shootMap[obj.shootId].shootEndTime;
@@ -116,6 +123,8 @@ const getEditingData = asyncHandler(async (req, res) => {
         const obj = t.toObject ? t.toObject() : t;
         obj.id = t._id ? t._id.toString() : obj._id;
         if (obj.shootId && shootMap[obj.shootId]) {
+            obj.episodeLabel = shootMap[obj.shootId].episodeLabel;
+            obj.upsellCrossSellId = shootMap[obj.shootId].upsellCrossSellId;
             obj.shootDate = shootMap[obj.shootId].shootDate;
             obj.shootStartTime = shootMap[obj.shootId].shootStartTime;
             obj.shootEndTime = shootMap[obj.shootId].shootEndTime;
@@ -137,6 +146,22 @@ const updateTask = asyncHandler(async (req, res) => {
 
     if (updateData.managerComment === undefined) {
         delete updateData.managerComment;
+    }
+
+    if (updateData.addonPaymentStatus === 'price_set') updateData.addonPricedAt = new Date().toISOString();
+
+    const before =
+        (await EditingTask.findOne({ taskId }).lean()) || (await EditProject.findOne({ editId: taskId }).lean());
+
+    // Same dates the n8n route keeps, so "pending with client" shows since when.
+    if (updateData.status === 'Draft Sent' && before?.status !== 'Draft Sent') {
+        updateData.draftSentToClientAt = new Date().toISOString();
+        updateData.draftResentAt = '';
+        updateData.clientResponseReminderLevel = 0;
+        updateData.clientApprovalReminderLevel = 0;
+    }
+    if (updateData.status === 'Client Satisfied' && before?.status !== 'Client Satisfied') {
+        updateData.clientSatisfiedAt = new Date().toISOString();
     }
 
     let task = await EditingTask.findOneAndUpdate(
@@ -207,7 +232,7 @@ const updateTask = asyncHandler(async (req, res) => {
         }
     }
     const newAssignedToEmail = updateData.assignedToEmail || updateData.editorEmail;
-    const oldAssignedToEmail = task.assignedToEmail || task.editorEmail;
+    const oldAssignedToEmail = before?.assignedToEmail || before?.editorEmail;
     if (newAssignedToEmail && newAssignedToEmail !== oldAssignedToEmail) {
         const editorUser = await User.findOne({ email: newAssignedToEmail });
         if (editorUser) {
@@ -259,13 +284,8 @@ const updateTask = asyncHandler(async (req, res) => {
         const { Payment } = await import("../models/payment.models.js");
         const { Shoot } = await import("../models/shoot.models.js");
         
-        // Find existing payment for this revision addon to avoid duplicates
-        const existingPayment = await Payment.findOne({
-            leadId: task.leadId,
-            description: `Revision Addon: ${task.clientName}`
-        });
-
-        if (!existingPayment) {
+        // Saving a verified task again must not record the money twice.
+        if (before?.addonPaymentStatus !== 'verified') {
             let upsellCrossSellId = "";
             if (task.shootId) {
                 const shoot = await Shoot.findOne({ shootId: task.shootId });
@@ -276,6 +296,7 @@ const updateTask = asyncHandler(async (req, res) => {
 
             const costNum = Number(task.extraRevisionCost);
             await Payment.create({
+                paymentId: `PAY_${Date.now()}_REV_ADDON`,
                 amount: costNum,
                 leadId: task.leadId,
                 clientName: task.clientName,
@@ -570,10 +591,6 @@ const updateProject = asyncHandler(async (req, res) => {
         const { Shoot } = await import("../models/shoot.models.js");
         const paymentAmount = Number(project.extraRevisionCost || 0);
         
-        // Calculate amountPaidSoFar by summing up existing payments
-        const previousPayments = await Payment.find({ leadId: project.leadId });
-        const previousAmount = previousPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
         let upsellCrossSellId = "";
         if (project.shootId) {
             const shoot = await Shoot.findOne({ shootId: project.shootId });
@@ -582,7 +599,8 @@ const updateProject = asyncHandler(async (req, res) => {
             }
         }
 
-        await Payment.create({
+        const previousAmount = await paidSoFar(project.leadId, upsellCrossSellId);
+        if (paymentAmount > 0) await Payment.create({
             paymentId: `PAY_${Date.now()}_REV_ADDON`,
             leadId: project.leadId,
             clientName: project.clientName,

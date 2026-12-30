@@ -107,6 +107,17 @@ const shootSchema = new Schema({
         type: String,
         default: "0"
     },
+    // What sales added beyond the proposal when booking, and how it was agreed:
+    // "included" at the quoted price, or "charged" and tracked by the addon fields.
+    scopeChanges: {
+        type: String,
+        default: ""
+    },
+    scopeDecision: {
+        type: String,
+        enum: ["", "included", "charged"],
+        default: ""
+    },
     shootNotes: {
         type: String,
         default: ""
@@ -145,6 +156,7 @@ const shootSchema = new Schema({
         type: String,
         default: ""
     },
+    addonPricedAt: { type: String, default: "" },
     addonScreenshot: {
         type: String,
         default: ""

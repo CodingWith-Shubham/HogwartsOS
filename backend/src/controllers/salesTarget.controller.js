@@ -4,6 +4,7 @@ import { Client } from "../models/client.models.js";
 import { UpsellCrossSell } from "../models/upsellCrossSell.models.js";
 import { ApiError } from "../utils/api-error.js";
 import { asyncHandler } from "../utils/async-handler.js";
+import { isVerifiedPayment } from "../utils/payments.js";
 
 // Helper to calculate start and end dates for a YYYY-MM period
 const getPeriodDateRange = (period) => {
@@ -52,13 +53,7 @@ export const getSalesTargetsByPeriod = asyncHandler(async (req, res) => {
     const targets = await SalesTarget.find({ period }).lean();
 
     // Fetch all verified payments
-    const allVerifiedPayments = await Payment.find({
-        $or: [
-            { paymentStatus: { $regex: /verified/i } },
-            { paymentStatus: { $regex: /confirmed/i } },
-            { paymentStatus: { $regex: /cash received/i } }
-        ]
-    }).lean();
+    const allVerifiedPayments = (await Payment.find({}).lean()).filter(isVerifiedPayment);
 
     const clients = await Client.find({}, 'leadId assignedTo').lean();
     const clientMap = clients.reduce((acc, c) => {

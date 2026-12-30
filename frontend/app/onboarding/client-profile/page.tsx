@@ -1,5 +1,6 @@
 'use client';
 
+import { ReferenceFiles } from '@/components/client-profile/ReferenceFiles';
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -21,6 +22,8 @@ function OnboardingForm() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  // Files the profile had when this page opened, so saving keeps ones the studio added meanwhile.
+  const [loadedAttachments, setLoadedAttachments] = useState<string[]>([]);
   const [lockedFields, setLockedFields] = useState<Record<string, boolean>>({});
 
   const [formData, setFormData] = useState({
@@ -60,15 +63,18 @@ function OnboardingForm() {
         const data = await res.json();
         
         if (res.ok) {
+          const profile = data.profile ?? data;
           setFormData(prev => ({
             ...prev,
-            ...data
+            ...profile,
+            attachments: profile.attachments ?? [],
           }));
+          setLoadedAttachments(profile.attachments ?? []);
           setLockedFields({
-            name: !!data.name,
-            email: !!data.email,
-            phone: !!data.phone,
-            companyName: !!data.companyName
+            name: !!profile.name,
+            email: !!profile.email,
+            phone: !!profile.phone,
+            companyName: !!profile.companyName
           });
         } else {
           setError(data.error || 'This link has expired or is invalid.');
@@ -88,39 +94,6 @@ function OnboardingForm() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !token) return;
-
-    setUploadingAttachment(true);
-    const form = new FormData();
-    form.append('attachment', file);
-
-    try {
-      const res = await fetch('/api/public/upload-attachment', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        },
-        body: form,
-      });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setFormData((prev) => ({
-          ...prev,
-          attachments: [...(prev.attachments || []), data.url],
-        }));
-        toast.success('Attachment uploaded successfully');
-      } else {
-        toast.error(data.error || 'Failed to upload attachment');
-      }
-    } catch (err) {
-      toast.error('An error occurred during upload');
-    } finally {
-      setUploadingAttachment(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
@@ -133,7 +106,7 @@ function OnboardingForm() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify({ ...formData, attachmentsSeen: loadedAttachments })
       });
       const data = await res.json();
 
@@ -255,45 +228,26 @@ function OnboardingForm() {
                       <Textarea id="referenceLinks" name="referenceLinks" value={formData.referenceLinks} onChange={handleChange} className="min-h-[100px] resize-y" placeholder="Add reference video links, inspiration channels" />
                     </div>
 
-                    <div className="space-y-2">
-                      <Label>Attachments</Label>
-                      <div className="flex flex-col gap-2">
-                        <Input
-                          type="file"
-                          onChange={handleFileUpload}
-                          disabled={uploadingAttachment}
-                          className=""
-                        />
-                        {uploadingAttachment && <p className="text-xs text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin inline mr-1" /> Uploading...</p>}
-                        {formData.attachments && formData.attachments.length > 0 && (
-                          <div className="mt-2 space-y-1">
-                            {formData.attachments.map((url, i) => (
-                              <div key={i} className="flex items-center justify-between p-2 rounded border text-xs">
-                                <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline truncate max-w-[200px]">
-                                  {url.split('/').pop()}
-                                </a>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-6 w-6 p-0 text-danger hover:text-danger"
-                                  onClick={() => setFormData(prev => ({
-                                    ...prev,
-                                    attachments: prev.attachments.filter((_, index) => index !== i)
-                                  }))}
-                                >
-                                  ×
-                                </Button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                    <div className="space-y-2 md:col-span-2">
+                      <Label>Reference images and videos</Label>
+                      <ReferenceFiles
+                        value={formData.attachments}
+                        onBusyChange={setUploadingAttachment}
+                        upload={(body) =>
+                          fetch('/api/public/upload-attachment', {
+                            method: 'POST',
+                            headers: { Authorization: `Bearer ${token}` },
+                            body,
+                          })
+                        }
+                        onAdd={(url) => setFormData((prev) => ({ ...prev, attachments: [...prev.attachments, url] }))}
+                        onRemove={(url) => setFormData((prev) => ({ ...prev, attachments: prev.attachments.filter((a) => a !== url) }))}
+                      />
                     </div>
                   </div>
                   
                   <div className="flex justify-end pt-6 border-t mt-8">
-                    <Button type="submit" disabled={saving} className="">
+                    <Button type="submit" disabled={saving || uploadingAttachment} className="">
                       {saving ? (
                         <>
                           <Loader2 className="w-4 h-4 mr-2 animate-spin" />

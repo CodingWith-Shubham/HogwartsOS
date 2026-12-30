@@ -62,6 +62,8 @@ export interface Lead {
   proposalAccepted: boolean;
   isUpsell?: boolean;
   leadType?: 'lead' | 'upsell';
+  /** How far the shoots, edits and payments really are, worked out by the backend. */
+  progress?: '' | 'unpaid' | 'footage' | 'editing' | 'delivered';
   proposalSentAt: string;
   podcastDraft: string;
   podcastEdit: string;
@@ -140,6 +142,11 @@ export interface Shoot {
   extraTeleprompter: string;
   extraDurationHours: string;
   additionalCost: string;
+  /** What sales added beyond the proposal, and whether it was included or charged. */
+  scopeChanges?: string;
+  scopeDecision?: '' | 'included' | 'charged';
+  /** Project or episode of a repeat sale, resolved by the backend. */
+  episodeLabel?: string;
   shootNotes: string;
   editedByShootTeam: string | boolean;
   searchText: string;
@@ -201,6 +208,9 @@ export interface EditingProject {
   editorComment?: string;
   addonPaymentStatus?: string;
   addonScreenshot?: string;
+  episodeLabel?: string;
+  draftSentToClientAt?: string;
+  draftResentAt?: string;
   searchText: string;
 }
 

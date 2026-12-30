@@ -1,61 +1,64 @@
 'use client';
 
-import { ExternalLink } from 'lucide-react';
+import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { PaymentProofDialog } from '@/components/shared/PaymentProofDialog';
 import { formatDate, formatINR } from '@/lib/formatter';
+import {
+  isPaymentToVerify,
+  isVerifiedPayment,
+  paymentSaleId,
+  readPayment as read,
+  type SaleBalance,
+} from '@/lib/payments';
 import { SALE_TYPES, type SaleType } from '@/lib/stages';
 
-const VERIFIED = ['payment verified', 'verified', 'payment completed', 'screenshot verified', 'payment confirmed'];
-const ADDON_LABELS = ['addon payment', 'addon', 'revision addon'];
-
-const read = (p: any, camel: string, snake: string) => String(p?.[camel] ?? p?.[snake] ?? '').trim();
-
-export const isVerifiedPayment = (p: any) => VERIFIED.includes(read(p, 'paymentStatus', 'payment_status').toLowerCase());
-export const isAddonPayment = (p: any) =>
-  ADDON_LABELS.includes(read(p, 'installmentLabel', 'installment_label').toLowerCase());
-
-/** Collected includes everything verified; remaining ignores add-ons and repeat sales. */
-export function paymentTotals(payments: any[], cost: number, { ignoreRepeatSales = false } = {}) {
-  let collected = 0;
-  let base = 0;
-  payments.filter(isVerifiedPayment).forEach((p) => {
-    const amount = Number(p.amount || 0);
-    collected += amount;
-    const linked = ignoreRepeatSales && read(p, 'upsellCrossSellId', 'upsell_crosssell_id');
-    if (!isAddonPayment(p) && !linked) base += amount;
-  });
-  return { collected, remaining: cost > 0 ? Math.max(0, cost - base) : 0 };
-}
+/** Builds the screenshot viewer's input. Verify is offered only while the payment still needs it. */
+export const toPaymentProof = (p: any, onVerify?: (payment: any) => Promise<void>) => ({
+  clientName: read(p, 'clientName', 'client_name'),
+  label: read(p, 'installmentLabel', 'installment_label') || 'Payment',
+  amount: Number(p.amount || 0),
+  screenshotUrl: read(p, 'screenshotUrl', 'screenshot_url'),
+  reference: read(p, 'utrNumber', 'utr_number'),
+  onVerify: onVerify && isPaymentToVerify(p) ? () => onVerify(p) : undefined,
+});
 
 export function PaymentHistory({
   payments,
-  cost,
+  balance,
   saleTypeById,
-  ignoreRepeatSales,
-  totals,
-  renderAction,
+  onVerify,
 }: {
+  /** Newest first. */
   payments: any[];
-  cost: number;
+  /** From saleBalance(). Leave out when the totals are shown elsewhere. */
+  balance?: SaleBalance;
   saleTypeById?: Map<string, SaleType>;
-  ignoreRepeatSales?: boolean;
-  /** Use the caller's own totals instead of computing them here. */
-  totals?: { collected: number; remaining: number };
-  renderAction?: (payment: any) => React.ReactNode;
+  /** Lets the viewer verify a payment. It is only reachable from the screenshot. */
+  onVerify?: (payment: any) => Promise<void>;
 }) {
-  const { collected, remaining } = totals ?? paymentTotals(payments, cost, { ignoreRepeatSales });
+  const [proof, setProof] = useState<any | null>(null);
   return (
     <div>
-      <dl className="mb-3 flex gap-8">
-        <div>
-          <dt className="text-xs text-muted-foreground">Collected</dt>
-          <dd className="text-lg font-semibold tabular-nums">{formatINR(collected)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Remaining</dt>
-          <dd className="text-lg font-semibold tabular-nums">{formatINR(remaining)}</dd>
-        </div>
-      </dl>
+      {balance && (
+        <dl className="mb-3 flex flex-wrap gap-x-8 gap-y-2">
+          <div>
+            <dt className="text-xs text-muted-foreground">Collected</dt>
+            <dd className="text-lg font-semibold tabular-nums">{formatINR(balance.collected)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Outstanding</dt>
+            <dd className="text-lg font-semibold tabular-nums">{formatINR(balance.remaining)}</dd>
+          </div>
+          {balance.extras > 0 && (
+            <div>
+              <dt className="text-xs text-muted-foreground">Extras paid</dt>
+              <dd className="text-lg font-semibold tabular-nums">{formatINR(balance.extras)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
       {payments.length === 0 ? (
         <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
       ) : (
@@ -67,7 +70,7 @@ export function PaymentHistory({
             const screenshot = read(p, 'screenshotUrl', 'screenshot_url');
             const utr = read(p, 'utrNumber', 'utr_number');
             const cashBy = read(p, 'cashCollectedBy', 'cash_collected_by');
-            const type = saleTypeById?.get(read(p, 'upsellCrossSellId', 'upsell_crosssell_id'));
+            const type = saleTypeById?.get(paymentSaleId(p));
             return (
               <li key={read(p, 'paymentId', 'payment_id') || i} className="py-3">
                 <div className="flex items-baseline justify-between gap-3">
@@ -91,23 +94,21 @@ export function PaymentHistory({
                   </Badge>
                   {cashBy && <span>Collected by {cashBy}</span>}
                   {utr && utr !== 'Not provided' && <span>Ref {utr}</span>}
-                  {screenshot && (
-                    <a
-                      href={screenshot}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
-                    >
-                      Screenshot <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
                 </div>
-                {renderAction?.(p)}
+                {screenshot && (
+                  <Button size="sm" variant="outline" className="mt-2" onClick={() => setProof(p)}>
+                    View screenshot
+                  </Button>
+                )}
               </li>
             );
           })}
         </ul>
       )}
+      <PaymentProofDialog
+        proof={proof && toPaymentProof(proof, onVerify)}
+        onClose={() => setProof(null)}
+      />
     </div>
   );
 }

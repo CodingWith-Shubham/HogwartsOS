@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { Lead } from '@/lib/sheets/types';
 import { formatINR } from '@/lib/formatter';
+import { serviceLabel } from './stageDialogShared';
 
 export interface ViewSentProposalDialogProps {
   open: boolean;
@@ -76,7 +77,7 @@ export function ViewSentProposalDialog({
               {serviceNotes.length > 0 ? (
                 serviceNotes.map((note, i) => (
                   <span key={i} className="inline-flex items-center rounded-md bg-info/10 px-2 py-1 text-xs font-medium text-info ring-1 ring-inset ring-info/10">
-                    {note}
+                    {serviceLabel(note)}
                   </span>
                 ))
               ) : (
@@ -113,10 +114,10 @@ export function ViewSentProposalDialog({
                 return (
                   <div key={index} className="space-y-2 p-4 border rounded-md bg-muted/20 relative mt-4">
                     <h4 className="font-semibold text-sm text-primary absolute top-0 -mt-2.5 left-4 bg-background px-1">
-                      {serviceName} Set {index + 1}
+                      {serviceLabel(serviceName)} {deliverableSets.length > 1 ? index + 1 : ''}
                     </h4>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 text-sm">
-                      {Object.entries(set).filter(([k]) => k !== 'serviceName' && k !== 'service_name').map(([key, value]) => {
+                      {Object.entries(set).filter(([k]) => k !== 'serviceName' && k !== 'service_name' && !(k === 'totalHours' && (set.recordTime || set.studioTime))).map(([key, value]) => {
                         if (!value || value === '0') return null;
                         const formattedKey = key
                           .replace(/([A-Z])/g, ' $1')

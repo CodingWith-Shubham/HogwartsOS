@@ -33,6 +33,8 @@ type EditingTask = {
   max_free_revisions?: string;
   correction_count?: string;
   editor_comment?: string;
+  episode_label?: string;
+  draft_sent_at?: string;
   pending_feedback_count?: number;
   revisions?: any[];
   shoot_date?: string;
@@ -110,6 +112,7 @@ export default function EditorPage() {
   const [inProgressPage, setInProgressPage] = useState(1);
   const [correctionsPage, setCorrectionsPage] = useState(1);
   const [draftsPage, setDraftsPage] = useState(1);
+  const [withClientPage, setWithClientPage] = useState(1);
   const [revisionsPage, setRevisionsPage] = useState(1);
   const [segregatePage, setSegregatePage] = useState(1);
   const [deliveredPage, setDeliveredPage] = useState(1);
@@ -135,6 +138,8 @@ export default function EditorPage() {
         max_free_revisions: t.maxFreeRevisions?.toString() || '2',
         correction_count: t.correctionCount?.toString() || '0',
         editor_comment: t.editorComment || '',
+        episode_label: t.episodeLabel || '',
+        draft_sent_at: t.draftSentToClientAt || '',
         pending_feedback_count: t.pendingFeedbackCount || 0,
         shoot_date: t.shootDate,
         shoot_start_time: t.shootStartTime,
@@ -170,7 +175,8 @@ export default function EditorPage() {
     assigned: tasks.filter((task) => task.status === 'Assigned' && parseInt(task.revision_count || '0') === 0),
     inProgress: tasks.filter((task) => task.status === 'In Progress' && parseInt(task.revision_count || '0') === 0),
     corrections: tasks.filter((task) => task.status === 'Correction Requested'),
-    drafts: tasks.filter((task) => ['Draft Ready', 'Draft Sent'].includes(task.status)),
+    drafts: tasks.filter((task) => task.status === 'Draft Ready'),
+    withClient: tasks.filter((task) => task.status === 'Draft Sent'),
     revisions: tasks.filter((task) =>
       task.status === 'In Revision' ||
       task.status === 'Extra Revision Approved' ||
@@ -589,7 +595,9 @@ export default function EditorPage() {
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="font-semibold">{task.task_label || task.task_type}</h3>
-            <p className="text-sm text-muted-foreground">{task.client_name}, {task.service_type || 'Edit'}</p>
+            <p className="text-sm text-muted-foreground">
+              {[task.client_name, task.episode_label, task.service_type || 'Edit'].filter(Boolean).join(', ')}
+            </p>
             {(task.shoot_date || task.shoot_start_time) && (
               <p className="text-sm text-muted-foreground mt-0.5 font-medium">
                 {task.shoot_date ? new Date(task.shoot_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}
@@ -613,6 +621,9 @@ export default function EditorPage() {
         </div>
 
         <p className="text-xs text-muted-foreground">Due {formatDeadline(task.deadline_at)}</p>
+        {task.status === 'Draft Sent' && task.draft_sent_at && (
+          <p className="text-xs text-muted-foreground">With the client since {formatDeadline(task.draft_sent_at)}</p>
+        )}
         {(user?.role === 'manager' || user?.role === 'admin' || user?.role === 'super_admin') && (
           <p className="text-[13px] text-muted-foreground">{task.assigned_to_name || 'No editor yet'}</p>
         )}
@@ -905,6 +916,7 @@ export default function EditorPage() {
       ['assigned', groups.assigned],
       ['in-progress', groups.inProgress],
       ['drafts', groups.drafts],
+      ['with-client', groups.withClient],
     ] as const).find(([, items]) => items.length > 0)?.[0] ??
     'assigned';
 
@@ -938,7 +950,8 @@ export default function EditorPage() {
               { value: 'assigned', label: 'To start', count: groups.assigned.length },
               { value: 'in-progress', label: 'In progress', count: groups.inProgress.length },
               { value: 'corrections', label: 'Corrections', count: groups.corrections.length },
-              { value: 'drafts', label: 'Drafts sent', count: groups.drafts.length },
+              { value: 'drafts', label: 'With the manager', count: groups.drafts.length },
+              { value: 'with-client', label: 'Pending with client', count: groups.withClient.length },
               { value: 'segregate', label: 'Sort feedback', count: groups.segregate.length },
               { value: 'revisions', label: 'Revisions', count: groups.revisions.length },
               { value: 'delivered', label: 'Delivered', count: groups.delivered.length },
@@ -955,6 +968,7 @@ export default function EditorPage() {
         <TabsContent value="in-progress" className="mt-4">{panel(groups.inProgress, 'Nothing in progress.', inProgressPage, setInProgressPage)}</TabsContent>
         <TabsContent value="corrections" className="mt-4">{panel(groups.corrections, 'No corrections to do.', correctionsPage, setCorrectionsPage)}</TabsContent>
         <TabsContent value="drafts" className="mt-4">{panel(groups.drafts, 'No drafts waiting on review.', draftsPage, setDraftsPage)}</TabsContent>
+        <TabsContent value="with-client" className="mt-4">{panel(groups.withClient, 'No drafts waiting on a client.', withClientPage, setWithClientPage)}</TabsContent>
         <TabsContent value="revisions" className="mt-4">{panel(groups.revisions, 'No revisions to do.', revisionsPage, setRevisionsPage)}</TabsContent>
         <TabsContent value="segregate" className="mt-4">{segregatePanel(groups.segregate, segregatePage, setSegregatePage)}</TabsContent>
         <TabsContent value="delivered" className="mt-4">{panel(groups.delivered, 'Nothing delivered yet.', deliveredPage, setDeliveredPage)}</TabsContent>

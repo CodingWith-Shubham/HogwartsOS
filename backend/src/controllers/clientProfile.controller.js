@@ -5,6 +5,19 @@ import { ApiError } from "../utils/api-error.js";
 import { ApiResponse } from "../utils/api-response.js";
 import { asyncHandler } from "../utils/async-handler.js";
 
+/**
+ * Reference files a profile should hold after a save. The client and the editors add to the
+ * same profile, so files someone else added since this form was opened are kept.
+ */
+const mergeAttachments = (current, submitted, seen) => {
+  if (!Array.isArray(submitted)) return current;
+  const safe = submitted.filter(
+    (url) => typeof url === "string" && /^(\/api\/v1\/client-profiles\/attachments\/|https?:\/\/)/i.test(url)
+  );
+  const addedByOthers = Array.isArray(seen) ? current.filter((url) => !seen.includes(url)) : [];
+  return [...new Set([...safe, ...addedByOthers])];
+};
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -404,7 +417,6 @@ export const updateClientProfile = asyncHandler(async (req, res) => {
     "turnaroundPreference",
     "additionalPreferences",
     "referenceLinks",
-    "attachments",
     "profileImage",
     "onboardingEmailSent",
     "onboardingCompleted",
@@ -415,6 +427,10 @@ export const updateClientProfile = asyncHandler(async (req, res) => {
       profile[field] = req.body[field];
     }
   });
+
+  if (req.body.attachments !== undefined) {
+    profile.attachments = mergeAttachments(profile.attachments, req.body.attachments, req.body.attachmentsSeen);
+  }
 
   // Editor preferences — any role can update
   if (req.body.editorPreferences) {
@@ -695,7 +711,6 @@ export const updatePublicProfile = asyncHandler(async (req, res) => {
     "turnaroundPreference",
     "additionalPreferences",
     "referenceLinks",
-    "attachments",
   ];
   
   const updates = { onboardingCompleted: true };
@@ -704,6 +719,11 @@ export const updatePublicProfile = asyncHandler(async (req, res) => {
       updates[field] = req.body[field];
     }
   });
+
+  if (req.body.attachments !== undefined) {
+    const existing = await ClientProfile.findById(clientId).select("attachments").lean();
+    updates.attachments = mergeAttachments(existing?.attachments || [], req.body.attachments, req.body.attachmentsSeen);
+  }
 
   const profile = await ClientProfile.findByIdAndUpdate(
     clientId,
@@ -741,13 +761,14 @@ export const uploadAttachment = asyncHandler(async (req, res) => {
 });
 
 export const getAttachment = asyncHandler(async (req, res) => {
-  const { filename } = req.params;
-  const filePath = path.resolve(uploadsDir, filename);
+  const filePath = path.resolve(uploadsDir, path.basename(req.params.filename));
   
   if (!fs.existsSync(filePath)) {
     throw new ApiError(404, "Attachment not found");
   }
   
+  // Anyone with an onboarding link can upload, so never let a file run as a page.
+  res.set({ "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'" });
   res.sendFile(filePath);
 });
 

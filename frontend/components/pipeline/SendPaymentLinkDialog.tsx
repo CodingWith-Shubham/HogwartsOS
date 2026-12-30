@@ -46,7 +46,8 @@ export interface SendPaymentLinkDialogProps {
   /** Extra form fields forwarded to the webhook (e.g. `{ upsell_crosssell_id }`). */
   extraPayload?: Record<string, string>;
   /** Called after the webhook succeeds — e.g. advance pipeline status. */
-  onSuccess?: () => void | Promise<void>;
+  /** Says how it was paid: cash is received at once, online only sends a link. */
+  onSuccess?: (mode: PaymentMode) => void | Promise<void>;
 }
 
 export function SendPaymentLinkDialog({
@@ -171,7 +172,7 @@ export function SendPaymentLinkDialog({
       setInvoiceFile(null);
       setBankAccount('ICICI Bank');
       toast.success(paymentMode === 'Cash' ? 'Cash payment recorded!' : 'Payment link sent!');
-      await onSuccess?.();
+      await onSuccess?.(paymentMode);
     } catch (error) {
       toast.error('Failed to send payment link', {
         description: error instanceof Error ? error.message : 'Unknown error',

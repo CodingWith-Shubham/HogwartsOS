@@ -36,7 +36,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
-import { Plus, Users, FileText, Wallet, TrendingUp, Send, RefreshCw, Loader2, Camera, ExternalLink, Edit, Trash2, ArrowUpCircle, Upload, Download, CheckCircle, XCircle, FileSpreadsheet, AlertCircle, Clock, CalendarClock, MoreHorizontal } from 'lucide-react';
+import { Plus, Users, FileText, Wallet, TrendingUp, Send, RefreshCw, Loader2, Camera, Image as ImageIcon, ExternalLink, Edit, Trash2, ArrowUpCircle, Upload, Download, CheckCircle, XCircle, FileSpreadsheet, AlertCircle, Clock, CalendarClock, MoreHorizontal } from 'lucide-react';
 import { formatDate, formatINR } from '@/lib/formatter';
 import { useAuth } from '@/lib/auth-context';
 import { authFetch } from '@/lib/auth-fetch';
@@ -62,14 +62,17 @@ import { SendProposalDialog } from '@/components/pipeline/SendProposalDialog';
 import { ViewSentProposalDialog } from '@/components/pipeline/ViewSentProposalDialog';
 import { SendPaymentLinkDialog } from '@/components/pipeline/SendPaymentLinkDialog';
 import { ScheduleShootDialog } from '@/components/pipeline/ScheduleShootDialog';
-import { SetAddonPriceDialog } from '@/components/sales/SetAddonPriceDialog';
+import { ShootAddons } from '@/components/shoot/ShootAddons';
+import { addonNeedsAction, billableAddons } from '@/lib/shoot-addons';
 import { SetRevisionPriceDialog } from '@/components/sales/SetRevisionPriceDialog';
 import { UploadScreenshotDialog } from '@/components/sales/UploadScreenshotDialog';
 import { SalesTargetTab } from '@/components/sales/SalesTargetTab';
-import { SERVICE_NOTE_OPTIONS, parseCost, isSpaceOnlyService, isSpaceOnlyShoot, type ProposalFormValues } from '@/components/pipeline/stageDialogShared';
+import { SERVICE_NOTE_OPTIONS, serviceLabel, parseCost, isSpaceOnlyService, isSpaceOnlyShoot, type ProposalFormValues } from '@/components/pipeline/stageDialogShared';
 import type { ScheduleDialogPrefill, ScheduleDialogLead } from '@/components/pipeline/ScheduleShootDialog';
 import { FilterChips } from '@/components/shared/FilterChips';
-import { PaymentHistory } from '@/components/shared/PaymentHistory';
+import { PaymentHistory, toPaymentProof } from '@/components/shared/PaymentHistory';
+import { PaymentProofDialog, type PaymentProof } from '@/components/shared/PaymentProofDialog';
+import { extrasDueFor, isPaymentAwaitingProof, isPaymentToVerify, paymentsForSale, saleBalance } from '@/lib/payments';
 import { StageStrip, StageTrack } from '@/components/shared/Stages';
 import { countByStage, leadStage, stageIndex, STAGES, type SaleType, type StageId } from '@/lib/stages';
 
@@ -90,10 +93,6 @@ interface SalesDashboardProps {
 }
 
 
-
-function isVerifiedInstallment(payment: PaymentInstallment): boolean {
-  return payment.payment_mode === 'Cash' || ['payment verified', 'payment confirmed', 'confirmed', 'cash received'].includes(payment.payment_status.trim().toLowerCase());
-}
 
 // Editing-only leads ("Only editing" service note) skip the entire shoot flow:
 // no shoot scheduling, no shoot team. Once payment is verified, the backend
@@ -149,16 +148,6 @@ function isShootEligible(lead: Lead) {
 function isPaymentComplete(lead: Lead) {
   const paymentStatus = lead.payment_status ?? lead.payment?.paymentStatus ?? '';
   return isShootEligible(lead) || ['Payment Confirmed', 'Payment Verified', 'Cash Received'].includes(paymentStatus);
-}
-
-function isFinalPaymentCompleted(lead: Lead) {
-  const statuses = [lead.status, lead.payment_status, lead.payment?.paymentStatus]
-    .filter((status): status is string => Boolean(status))
-    .map((status) => status.trim().toLowerCase());
-
-  return statuses.some((status) =>
-    ['final payment completed', 'full payment completed', 'payment completed'].includes(status)
-  );
 }
 
 function dateKey(date: Date) {
@@ -387,7 +376,8 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
   const [schedulePrefill, setSchedulePrefill] = useState<ScheduleDialogPrefill>({});
   const [paymentLinkOpen, setPaymentLinkOpen] = useState(false);
   const [paymentLead, setPaymentLead] = useState<Lead | null>(null);
-  const [verifyingLeadId, setVerifyingLeadId] = useState<string | null>(null);
+  const [proof, setProof] = useState<PaymentProof | null>(null);
+  const [confirmingHold, setConfirmingHold] = useState(false);
   const [completingFinalPaymentId, setCompletingFinalPaymentId] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleLead, setScheduleLead] = useState<Lead | null>(null);
@@ -407,13 +397,10 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
   const [paymentHistory, setPaymentHistory] = useState<Record<string, PaymentInstallment[]>>({});
   const [loadingPaymentHistory, setLoadingPaymentHistory] = useState(false);
 
-  const [addonPriceOpen, setAddonPriceOpen] = useState(false);
-  const [addonShoot, setAddonShoot] = useState<Shoot | null>(null);
-  const [verifyingAddonId, setVerifyingAddonId] = useState<string | null>(null);
+  const [openExtras, setOpenExtras] = useState<any[]>([]);
 
   const [revisionPriceOpen, setRevisionPriceOpen] = useState(false);
   const [revisionAddon, setRevisionAddon] = useState<EditingProject | null>(null);
-  const [verifyingRevisionId, setVerifyingRevisionId] = useState<string | null>(null);
 
   const [uploadSSOpen, setUploadSSOpen] = useState(false);
   const [uploadSSPayment, setUploadSSPayment] = useState<PaymentInstallment | null>(null);
@@ -503,6 +490,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       ]);
       const data = await paymentsRes.json();
       if (!paymentsRes.ok) throw new Error(data.error ?? 'Failed to refresh payment history');
+      setOpenExtras(data.openExtras ?? []);
 
       // Build id → type map from upsell entries (best-effort; ignore errors)
       const upsellTypeMap = new Map<string, 'upsell' | 'crosssell' | 'newsale'>();
@@ -633,11 +621,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     window.history.replaceState(null, '', window.location.pathname);
     setPaymentHistoryLead(lead);
   }, [salesLeads]);
-  const shootsWithAddons = useMemo(() => {
-    return shoots.filter((shoot) => {
-      return String(shoot.addonHasAddons).toLowerCase() === 'true' || String(shoot.addonHasAddons).toLowerCase() === 'yes';
-    });
-  }, [shoots]);
+  const shootsWithAddons = useMemo(() => billableAddons(shoots), [shoots]);
 
   const revisionWithAddons = useMemo(() => {
     const filtered = editing.filter((edit) => {
@@ -659,27 +643,11 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     return Array.from(latestPerTask.values());
   }, [editing]);
 
+  /** The lead's own project. Repeat sales keep their own balance in Repeat Sales. */
   const paymentSummary = (lead: Lead) => {
-    const payments = paymentHistory[lead.leadId] ?? [];
-    const totalCost = parseCost(lead.cost);
-    const verifiedPayments = payments.filter(isVerifiedInstallment);
-    const totalCollected = verifiedPayments.reduce((sum, payment) => sum + payment.amount, 0);
-    const baseCollected = verifiedPayments
-      .filter((p) => {
-        // Exclude Addons, Revision Addons, and Upsell/CrossSell/NewSale payments from the original client's remaining math
-        const isAddon = p.installment_label === 'Addon Payment' || p.installment_label === 'Addon' || p.installment_label === 'Revision Addon';
-        const isUpsell = Boolean(p.upsell_crosssell_id && p.upsell_crosssell_id.trim() !== '');
-        return !isAddon && !isUpsell;
-      })
-      .reduce((sum, payment) => sum + payment.amount, 0);
-
-    const remaining = isFinalPaymentCompleted(lead)
-      ? 0
-      : payments.length > 0
-      ? Math.max(0, totalCost - baseCollected)
-      : totalCost;
-
-    return { payments, totalCollected, remaining };
+    const payments = paymentsForSale(paymentHistory[lead.leadId] ?? []);
+    const balance = saleBalance({ payments, cost: parseCost(lead.cost), status: lead.status });
+    return { payments, balance, totalCollected: balance.collected, remaining: balance.remaining };
   };
 
   const openProposalModal = (lead: Lead) => {
@@ -775,6 +743,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       clientEmail: rescheduleShoot.emailId || lead?.clientEmail || '',
       assignedTo: rescheduleShoot.assignedTo || lead?.assignedTo || '',
       deliverableSets: lead?.deliverableSets || (lead as any)?.deliverable_sets || [],
+      servicePitched: rescheduleShoot.serviceName || lead?.servicePitched,
       upsellCrossSellId: rescheduleShoot.upsellCrossSellId,
     };
   }, [rescheduleShoot, leads]);
@@ -1196,87 +1165,58 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     }
   };
 
-  /** Verify one installment from the lead panel. */
-  const verifyInstallment = async (lead: Lead, payment: PaymentInstallment) => {
-    if (!user || !payment.payment_id) return;
-    setVerifyingLeadId(lead.leadId);
+  /** Only called from the screenshot viewer, so nobody can verify without seeing the proof. */
+  const verifyInstallment = async (payment: PaymentInstallment) => {
     try {
       const res = await authFetch(`/api/payments/${payment.payment_id}/verify`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           paymentStatus: 'Payment Verified',
-          verifiedBy: user.name,
+          verifiedBy: user?.name,
           verifiedAt: new Date().toISOString(),
         }),
       });
-      if (!res.ok) throw new Error('Failed to verify');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? 'Please try again');
       toast.success('Payment verified');
-      await Promise.all([refreshLeads(true), refreshPaymentHistory(true)]);
-    } catch {
-      toast.error('Failed to verify payment');
-    } finally {
-      setVerifyingLeadId(null);
-    }
-  };
-
-  const handleVerifyPayment = async (lead: Lead) => {
-    if (!user) return;
-
-    const paymentId = lead.payment?.paymentId?.trim();
-    if (!paymentId) {
-      toast.error('Payment ID is missing for this pending payment');
-      return;
-    }
-
-    setVerifyingLeadId(lead.leadId);
-    try {
-      // Call the backend directly — bypasses n8n's GET webhook which
-      // can be accidentally triggered by Gmail's link prefetcher
-      const response = await authFetch(`/api/payments/${paymentId}/verify`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paymentStatus: 'Payment Verified',
-          verifiedBy: user.name,
-          verifiedAt: new Date().toISOString(),
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? 'Failed to verify payment');
-      }
-
-      // Optimistically update local state
-      setLeads((prev) =>
-        prev.map((item) =>
-          item.leadId === lead.leadId
-            ? {
-                ...item,
-                payment_status: PAYMENT_STATUS.VERIFIED,
-                payment: item.payment
-                  ? {
-                      ...item.payment,
-                      paymentStatus: PAYMENT_STATUS.VERIFIED,
-                      verifiedBy: user.name,
-                    }
-                  : null,
-              }
-            : item
-        )
-      );
-
-      toast.success('Payment verified');
-      await Promise.all([refreshLeads(true), refreshPaymentHistory(true)]);
+      await Promise.all([refreshLeads(true), refreshShoots(true), refreshPaymentHistory(true)]);
     } catch (error) {
-      toast.error('Failed to verify payment', {
-        description: error instanceof Error ? error.message : 'Unknown error',
+      toast.error('The payment could not be verified', {
+        description: error instanceof Error ? error.message : undefined,
       });
-    } finally {
-      setVerifyingLeadId(null);
+      throw error;
     }
   };
+
+  const canVerifyPayments = ['manager', 'sales', 'admin', 'super_admin'].includes((user?.role ?? '').toLowerCase());
+
+  /** Extras on a shoot and extra revisions keep their proof on the booking, not on a payment. */
+  const openExtraProof = (
+    details: Omit<PaymentProof, 'onVerify'>,
+    status: string,
+    save: () => Promise<Response>,
+    refresh: () => Promise<void>
+  ) =>
+    setProof({
+      ...details,
+      onVerify:
+        canVerifyPayments && status === 'screenshot_received'
+          ? async () => {
+              try {
+                const res = await save();
+                if (!res.ok) throw new Error('Please try again');
+                toast.success('Payment verified');
+                await Promise.all([refresh(), refreshPaymentHistory(true)]);
+              } catch (error) {
+                toast.error('The payment could not be verified', {
+                  description: error instanceof Error ? error.message : undefined,
+                });
+                throw error;
+              }
+            }
+          : undefined,
+    });
 
   const handleFinalPaymentCompleted = async (lead: Lead) => {
     const totalCost = parseCost(lead.cost);
@@ -1447,103 +1387,6 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     }
 
     return null;
-  };
-
-  const renderPaymentAction = (lead: Lead) => {
-    const { payments, remaining } = paymentSummary(lead);
-    const hasPaymentAwaitingVerification = payments.some((payment) =>
-      ['link sent', 'payment link sent', 'pending verification', 'screenshot uploaded - pending verification', 'screenshot received', 'screenshot uploaded'].includes(payment.payment_status.trim().toLowerCase())
-    );
-
-    if (lead.proposalAccepted && remaining <= 0) {
-      return (
-        <Button variant="outline" size="sm" disabled className="text-muted-foreground">
-          Payment Completed 
-        </Button>
-      );
-    }
-
-    if (lead.proposalAccepted && hasPaymentAwaitingVerification) {
-      const pendingPayment = payments.find(p => ['link sent', 'payment link sent', 'pending verification', 'screenshot uploaded - pending verification', 'screenshot received', 'screenshot uploaded'].includes(p.payment_status.trim().toLowerCase()));
-      return (
-        <div className="flex flex-col gap-1 w-full">
-          <Button variant="outline" size="sm" disabled className="text-muted-foreground w-full">
-            Awaiting Verification
-          </Button>
-          {pendingPayment && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full text-xs"
-              onClick={(e) => {
-                e.stopPropagation();
-                setUploadSSPayment(pendingPayment);
-                setUploadSSOpen(true);
-              }}
-            >
-              <Upload className="mr-1 h-3 w-3" />
-              Upload SS
-            </Button>
-          )}
-        </div>
-      );
-    }
-
-    if (lead.proposalAccepted && remaining > 0) {
-      return (
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full"
-          onClick={(e) => {
-            e.stopPropagation();
-            setPaymentLead(lead);
-            setPaymentLinkOpen(true);
-          }}
-        >
-          <Wallet className="mr-1 h-3 w-3" />
-          Send Payment Link
-        </Button>
-      );
-    }
-
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span tabIndex={0} className="inline-flex">
-            <Button variant="outline" size="sm" disabled className="text-muted-foreground">
-              <Wallet className="mr-1 h-3 w-3" />
-              Payment
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>Waiting for client to accept proposal</TooltipContent>
-      </Tooltip>
-    );
-  };
-
-  const renderVerifyButton = (lead: Lead) => {
-    if (!isPendingPaymentVerification(lead) || isPaymentVerified(lead)) return null;
-
-    const isVerifying = verifyingLeadId === lead.leadId;
-
-    return (
-      <Button
-        variant="outline"
-        size="sm"
-        className="border-warning/40 text-warning hover:bg-warning/10 h-7 text-xs"
-        disabled={isVerifying}
-        onClick={(e) => {
-          e.stopPropagation();
-          handleVerifyPayment(lead);
-        }}
-      >
-        {isVerifying ? (
-          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-        ) : null}
-        Verify Payment
-      </Button>
-    );
   };
 
   const sendDraftToClient = async (edit: EditingProject) => {
@@ -1737,6 +1580,9 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     if (lead.status === 'Proposal Revoked') return `Reason: ${lead.proposalRevokeReason || 'none given'}`;
     if (isPendingPaymentVerification(lead)) return 'Payment screenshot received';
     if (leadStage(lead) === 'payment') return lead.payment ? 'Waiting for payment' : 'No payment link sent';
+    if (lead.progress === 'footage') return 'Filmed, waiting for an editor';
+    if (lead.progress === 'editing') return 'With the editor';
+    if (lead.progress === 'delivered') return 'All work delivered';
     return '';
   };
 
@@ -1765,12 +1611,13 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     // PAYMENT
     if (lead.proposalAccepted) {
       const { payments, remaining } = paymentSummary(lead);
-      const pendingPayment = payments.find(p => ['link sent', 'payment link sent', 'pending verification', 'screenshot uploaded - pending verification', 'screenshot received', 'screenshot uploaded'].includes(p.payment_status.trim().toLowerCase()));
+      const toVerify = payments.find(isPaymentToVerify);
+      const pendingPayment = payments.find(isPaymentAwaitingProof);
 
-      if (isPendingPaymentVerification(lead) && lead.payment?.paymentId) {
-        actions.push({ label: 'Verify payment', icon: <CheckCircle className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); void handleVerifyPayment(lead); }, isPrimary: true });
-      }
-      if (pendingPayment) {
+      if (toVerify) {
+        actions.push({ label: 'View screenshot', icon: <ImageIcon className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setProof(toPaymentProof(toVerify, canVerifyPayments ? verifyInstallment : undefined)); }, isPrimary: true });
+        actions.push({ label: 'Replace screenshot', icon: <Upload className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setUploadSSPayment(toVerify); setUploadSSOpen(true); } });
+      } else if (pendingPayment) {
         actions.push({ label: 'Upload screenshot', icon: <Upload className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setUploadSSPayment(pendingPayment); setUploadSSOpen(true); }, isPrimary: true });
       } else if (remaining > 0) {
         actions.push({ label: 'Send payment link', icon: <Wallet className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setPaymentLead(lead); setPaymentLinkOpen(true); }, isPrimary: true });
@@ -1778,7 +1625,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     }
 
     // SCHEDULE
-    const leadShoots = shoots.filter((s) => s.leadId === lead.leadId && !isEditingOnlyShoot(s));
+    const leadShoots = shoots.filter((s) => s.leadId === lead.leadId && !s.upsellCrossSellId?.trim() && !isEditingOnlyShoot(s));
     const deliverableSets = lead.deliverableSets || (lead as any).deliverable_sets || [];
     const shootSets = deliverableSets.filter((set: any) => {
       const sName = (set.serviceName || '').toLowerCase();
@@ -1789,9 +1636,19 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     const scheduledCount = activeLeadShoots.length;
     const isAlreadyScheduled = scheduledCount >= totalInstances;
 
-    if ((lead.proposalAccepted || isPaymentComplete(lead)) && !isEditingOnlyLead(lead) && !isMarketingOnlyLead(lead) && !isAlreadyScheduled) {
+    const needsShoot = !isEditingOnlyLead(lead) && !isMarketingOnlyLead(lead);
+    const agreed = lead.proposalAccepted || isPaymentComplete(lead);
+    const hold = activeLeadShoots.find((s) => s.bookingStatus === 'tentative');
+    if (agreed && hold) {
+      actions.push({ label: 'Confirm held slot', icon: <Camera className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); setConfirmingHold(true); setRescheduleShoot(hold); }, isPrimary: true });
+    }
+    // A slot can be held from the first call, before any proposal goes out.
+    if (!agreed && needsShoot && !isAlreadyScheduled) {
+      actions.push({ label: 'Hold slot', icon: <Clock className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openTentativeScheduleModal(lead); } });
+    }
+    if (agreed && needsShoot && !isAlreadyScheduled) {
       actions.push({ label: scheduledCount === 0 ? 'Schedule Shoot' : 'Schedule Next', icon: <Camera className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openScheduleModal(lead); }, isPrimary: true });
-      actions.push({ label: 'Hold a tentative slot', icon: <Clock className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openTentativeScheduleModal(lead); } });
+      actions.push({ label: 'Hold slot', icon: <Clock className="mr-2 h-4 w-4" />, onClick: (e) => { e.stopPropagation(); openTentativeScheduleModal(lead); } });
     }
 
     if (activeLeadShoots.length > 0) {
@@ -1812,7 +1669,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
 
     const { primary, secondary } = getRowActions(lead);
 
-    const busy = verifyingLeadId === lead.leadId || deletingLeadId === lead.leadId;
+    const busy = deletingLeadId === lead.leadId;
 
     return (
       <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
@@ -1868,7 +1725,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         <div className="min-w-0">
           <p className="font-medium">{lead.name}</p>
           <p className="text-[13px] text-muted-foreground">
-            {[lead.whatsapp, lead.servicePitched].filter(Boolean).join(', ') || lead.phoneNumber}
+            {[lead.whatsapp, serviceLabel(lead.servicePitched)].filter(Boolean).join(', ') || lead.phoneNumber}
           </p>
         </div>
       ),
@@ -1923,108 +1780,6 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     },
   ];
 
-  const addonColumns: Column<Shoot>[] = [
-    {
-      key: 'client',
-      header: 'Client / Shoot',
-      sortable: true,
-      sortValue: (shoot) => shoot.clientName,
-      mobilePrimary: true,
-      cell: (shoot) => (
-        <div>
-          <p className="font-medium">{shoot.clientName}</p>
-          <p className="text-xs text-muted-foreground">{shoot.shootDate}</p>
-        </div>
-      ),
-    },
-    {
-      key: 'details',
-      header: 'Extras used',
-      cell: (shoot) => (
-        <div className="text-xs space-y-0.5">
-          {shoot.extraCamera && shoot.extraCamera !== '0' && <p>Extra cameras: {shoot.extraCamera}</p>}
-          {shoot.extraTeleprompter && shoot.extraTeleprompter !== '0' && <p>Extra teleprompter: {shoot.extraTeleprompter}</p>}
-          {shoot.extraDurationHours && shoot.extraDurationHours !== '0' && <p>Extra hours: {shoot.extraDurationHours}</p>}
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      mobileHighlight: true,
-      cell: (shoot) => {
-        const status = (shoot.addonPaymentStatus || 'pending').toLowerCase();
-        let badgeVariant: 'default' | 'outline' | 'secondary' = 'outline';
-        let label = 'Needs a price';
-        if (status === 'price_set') { badgeVariant = 'secondary'; label = 'Price sent'; }
-        if (status === 'screenshot_received') { badgeVariant = 'default'; label = 'Screenshot received'; }
-        if (status === 'verified') { badgeVariant = 'default'; label = 'Verified'; }
-
-        return (
-          <div className="flex flex-col items-start gap-1">
-            <Badge variant={badgeVariant}>{label}</Badge>
-            {shoot.additionalCost && shoot.additionalCost !== '0' && (
-              <span className="text-xs font-medium tabular-nums">{formatINR(Number(shoot.additionalCost))}</span>
-            )}
-            {shoot.addonScreenshot && (
-              <a href={shoot.addonScreenshot} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-[11px] text-info hover:underline inline-flex items-center">
-                <ExternalLink className="h-3 w-3 mr-0.5" /> View screenshot
-              </a>
-            )}
-          </div>
-        );
-      }
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      mobileFooter: true,
-      cell: (shoot) => {
-        const status = (shoot.addonPaymentStatus || 'pending').toLowerCase();
-        return (
-          <div className="flex flex-wrap gap-2">
-            {(status === 'pending' || status === 'price_set') && (
-              <Button 
-                size="sm" 
-                variant="outline" 
-                disabled={status === 'price_set'}
-                onClick={(e) => { e.stopPropagation(); setAddonShoot(shoot); setAddonPriceOpen(true); }}
-              >
-                {status === 'price_set' ? 'Price sent' : 'Set price'}
-              </Button>
-            )}
-            {status === 'screenshot_received' && user && ['manager', 'sales', 'admin', 'super_admin'].includes((user.role ?? '').toLowerCase()) && (
-              <Button size="sm" variant="outline" className=""
-                disabled={verifyingAddonId === shoot.shootId}
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  setVerifyingAddonId(shoot.shootId);
-                  try {
-                    const res = await authFetch(`/api/shoots`, {
-                      method: 'PUT',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ shootId: shoot.shootId, addonPaymentStatus: 'verified', verified_by: user.name, verified_at: new Date().toISOString() })
-                    });
-                    if (!res.ok) throw new Error('Failed to verify addon');
-                    toast.success('Add-on verified');
-                    await refreshShoots(true);
-                  } catch (error) {
-                    toast.error('Failed to verify addon');
-                  } finally {
-                    setVerifyingAddonId(null);
-                  }
-                }}
-              >
-                {verifyingAddonId === shoot.shootId ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                Verify payment
-              </Button>
-            )}
-          </div>
-        );
-      }
-    }
-  ];
-
   const revisionAddonColumns: Column<EditingProject>[] = [
     {
       key: 'client',
@@ -2067,11 +1822,6 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         return (
           <div className="flex flex-col items-start gap-1">
             <Badge variant={badgeVariant}>{label}</Badge>
-            {edit.addonScreenshot && status !== 'verified' && (
-              <a href={edit.addonScreenshot} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-[11px] text-info hover:underline inline-flex items-center">
-                <ExternalLink className="h-3 w-3 mr-0.5" /> View screenshot
-              </a>
-            )}
           </div>
         );
       }
@@ -2095,30 +1845,32 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 {status === 'price_set' ? 'Link Sent' : 'Send Payment Link'}
               </Button>
             )}
-            {status === 'screenshot_received' && user && ['manager', 'sales', 'admin', 'super_admin'].includes((user.role ?? '').toLowerCase()) && (
-              <Button size="sm" variant="outline" className=""
-                disabled={verifyingRevisionId === edit.editId}
-                onClick={async (e) => {
+            {edit.addonScreenshot && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={(e) => {
                   e.stopPropagation();
-                  setVerifyingRevisionId(edit.editId);
-                  try {
-                    const res = await authFetch(`/api/editing`, {
-                      method: 'PUT',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ taskId: edit.editId, addonPaymentStatus: 'verified', addonVerifiedBy: user.name, addonVerifiedAt: new Date().toISOString() })
-                    });
-                    if (!res.ok) throw new Error('Failed to verify revision payment');
-                    toast.success('Revision payment verified!');
-                    await refreshEditing(true);
-                  } catch (error) {
-                    toast.error('Failed to verify revision payment');
-                  } finally {
-                    setVerifyingRevisionId(null);
-                  }
+                  openExtraProof(
+                    {
+                      clientName: edit.clientName,
+                      label: 'Extra revision',
+                      amount: Number(edit.extraRevisionCost || 0),
+                      screenshotUrl: edit.addonScreenshot ?? '',
+                      reference: (edit as any).addonUtr,
+                    },
+                    status,
+                    () =>
+                      authFetch('/api/editing', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ taskId: edit.editId, addonPaymentStatus: 'verified', addonVerifiedBy: user?.name, addonVerifiedAt: new Date().toISOString() }),
+                      }),
+                    () => refreshEditing(true)
+                  );
                 }}
               >
-                {verifyingRevisionId === edit.editId ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                Verify Payment
+                View screenshot
               </Button>
             )}
           </div>
@@ -2127,8 +1879,6 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
     }
   ];
 
-  const addonNeedsAction = (item: { addonPaymentStatus?: string }) =>
-    ['pending', 'screenshot_received'].includes((item.addonPaymentStatus || 'pending').toLowerCase());
   const pendingVerifications = salesLeads.filter(isPendingPaymentVerification).length;
   const paymentsWaiting =
     pendingVerifications +
@@ -2137,8 +1887,10 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
   const quotedLeads = salesLeads
     .filter((lead) => lead.proposalAccepted && parseCost(lead.cost) > 0)
     .sort((a, b) => Number(isPendingPaymentVerification(b)) - Number(isPendingPaymentVerification(a)));
-  const collectedTotal = salesLeads.reduce((sum, lead) => sum + paymentSummary(lead).totalCollected, 0);
-  const outstandingTotal = quotedLeads.reduce((sum, lead) => sum + paymentSummary(lead).remaining, 0);
+  const collectedTotal = salesLeads.reduce((sum, lead) => sum + paymentSummary(lead).balance.collected + paymentSummary(lead).balance.extras, 0);
+  const outstandingTotal =
+    quotedLeads.reduce((sum, lead) => sum + paymentSummary(lead).remaining, 0) +
+    salesLeads.reduce((sum, lead) => sum + extrasDueFor(openExtras.filter((x) => x.leadId === lead.leadId)), 0);
   // Read the open lead from the live list so the panel updates after an action.
   const openLead = paymentHistoryLead
     ? leads.find((lead) => lead.leadId === paymentHistoryLead.leadId) ?? null
@@ -2253,7 +2005,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                           >
                             <span className="block truncate font-medium">{lead.name}</span>
                             <span className="block truncate text-[13px] text-muted-foreground">
-                              {lead.servicePitched || 'No service yet'}
+                              {serviceLabel(lead.servicePitched) || 'No service yet'}
                             </span>
                             <span className="mt-2 flex justify-between gap-2 text-[13px]">
                               <span className="tabular-nums">{lead.cost ? formatINR(parseCost(lead.cost)) : 'Not quoted'}</span>
@@ -2314,7 +2066,11 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
           <section>
             <h2 className="text-[15px] font-semibold">Shoot add-ons</h2>
             <p className="mb-3 text-muted-foreground">Extra hours or equipment used on the day, billed separately.</p>
-            <DataTable data={shootsWithAddons} columns={addonColumns} emptyMessage="No shoot add-ons to bill." />
+            <ShootAddons
+              shoots={shoots}
+              leads={leads}
+              onRefresh={() => Promise.all([refreshShoots(true), refreshPaymentHistory(true)])}
+            />
           </section>
           <section>
             <h2 className="text-[15px] font-semibold">Extra revisions</h2>
@@ -2363,15 +2119,6 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         }}
       />
 
-      <SetAddonPriceDialog
-        open={addonPriceOpen}
-        onOpenChange={setAddonPriceOpen}
-        shoot={addonShoot}
-        onSuccess={async () => {
-          await refreshShoots(true);
-        }}
-      />
-
       <SetRevisionPriceDialog
         open={revisionPriceOpen}
         onOpenChange={setRevisionPriceOpen}
@@ -2384,9 +2131,9 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       <Sheet open={Boolean(openLead)} onOpenChange={(open) => !open && setPaymentHistoryLead(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
           {openLead && (() => {
-            const { payments, totalCollected, remaining } = paymentSummary(openLead);
+            const { payments, balance } = paymentSummary(openLead);
             const leadShoots = shoots.filter(
-              (s) => s.leadId === openLead.leadId && !isEditingOnlyShoot(s) && !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
+              (s) => s.leadId === openLead.leadId && !s.upsellCrossSellId?.trim() && !isEditingOnlyShoot(s) && !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
             );
             const deliverables = salesDeliverableSummary(openLead);
             return (
@@ -2394,7 +2141,7 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 <SheetHeader>
                   <SheetTitle>{openLead.name}</SheetTitle>
                   <SheetDescription>
-                    {[openLead.whatsapp, openLead.servicePitched].filter(Boolean).join(', ') || 'New lead'}
+                    {[openLead.whatsapp, serviceLabel(openLead.servicePitched)].filter(Boolean).join(', ') || 'New lead'}
                   </SheetDescription>
                 </SheetHeader>
                 <StageTrack stage={leadStage(openLead)} labels className="mt-6" />
@@ -2436,8 +2183,13 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                           <span className="block text-[13px] text-muted-foreground">
                             {formatTime12Hour(shoot.shootStartTime)}, {shoot.shootMemberName || 'no crew assigned'}
                           </span>
+                          {shoot.scopeChanges && (
+                            <span className="block text-[13px] text-muted-foreground">
+                              {shoot.scopeChanges}, {shoot.scopeDecision === 'charged' ? `charged ${formatINR(Number(shoot.additionalCost || 0))} extra` : 'included in the price'}
+                            </span>
+                          )}
                         </span>
-                        {shoot.bookingStatus === 'tentative' && <Badge variant="outline">Tentative</Badge>}
+                        {shoot.bookingStatus === 'tentative' ? <Badge variant="outline">Tentative hold</Badge> : <Badge variant="secondary">Confirmed</Badge>}
                       </li>
                     ))}
                   </ul>
@@ -2448,31 +2200,8 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
                 ) : (
                   <PaymentHistory
                     payments={payments}
-                    cost={parseCost(openLead.cost)}
-                    totals={{ collected: totalCollected, remaining }}
-                    saleTypeById={
-                      new Map(
-                        payments
-                          .filter((p) => p.upsell_crosssell_id && p.upsell_type)
-                          .map((p) => [String(p.upsell_crosssell_id), p.upsell_type as SaleType])
-                      )
-                    }
-                    renderAction={(payment: PaymentInstallment) =>
-                      ['screenshot received', 'screenshot uploaded', 'pending verification', 'screenshot uploaded - pending verification'].includes(
-                        (payment.payment_status ?? '').trim().toLowerCase()
-                      ) && ['manager', 'sales', 'admin', 'super_admin'].includes((user?.role ?? '').toLowerCase()) ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="mt-2"
-                          disabled={verifyingLeadId === openLead.leadId}
-                          onClick={() => void verifyInstallment(openLead, payment)}
-                        >
-                          {verifyingLeadId === openLead.leadId && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                          Verify payment
-                        </Button>
-                      ) : null
-                    }
+                    balance={balance}
+                    onVerify={canVerifyPayments ? verifyInstallment : undefined}
                   />
                 )}
               </>
@@ -2511,8 +2240,11 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
       <ScheduleShootDialog
         open={Boolean(rescheduleShoot)}
         onOpenChange={(open) => {
-          if (!open) setRescheduleShoot(null);
+          if (open) return;
+          setRescheduleShoot(null);
+          setConfirmingHold(false);
         }}
+        confirmHold={confirmingHold}
         lead={rescheduleLead}
         existingShoots={shoots}
         rescheduleShoot={rescheduleShoot}
@@ -2889,7 +2621,9 @@ export function SalesDashboard({ initialLeads, initialShoots, initialEditing }: 
         </SheetContent>
       </Sheet>
 
-      <UploadScreenshotDialog 
+      <PaymentProofDialog proof={proof} onClose={() => setProof(null)} />
+
+      <UploadScreenshotDialog
         open={uploadSSOpen}
         onOpenChange={setUploadSSOpen}
         payment={uploadSSPayment}

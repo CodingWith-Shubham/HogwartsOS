@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import type { Lead, Payment, EditingProject } from '@/lib/sheets/types';
 
 import { getBackendUrl } from '@/lib/backend-url';
+import { clientAccount, isVerifiedPayment } from '@/lib/payments';
+import { repeatSaleStage } from '@/lib/stages';
 
 async function fetchFromExpress(endpoint: string, token: string | null) {
   try {
@@ -110,11 +112,12 @@ export async function GET(request: Request) {
 
     const token = getAccessToken(h);
 
-    const [leadsRes, paymentsRes, editingRes, shootsRes] = await Promise.all([
+    const [leadsRes, paymentsRes, editingRes, shootsRes, repeatRes] = await Promise.all([
       fetchFromExpress('/clients', token),
       fetchFromExpress('/payments', token),
       fetchFromExpress('/editing', token),
       fetchFromExpress('/shoots', token),
+      fetchFromExpress('/upsell-crosssell', token),
     ]);
 
     const allLeads: Lead[] = leadsRes?.leads || [];
@@ -166,7 +169,10 @@ export async function GET(request: Request) {
       editingTasks = [];
     }
 
-    const validPayments = payments.filter((p) => p.paymentId && p.paymentId.trim() !== '');
+    // Extra revisions used to be saved without a payment id. Their money still counts.
+    const validPayments = payments
+      .map((p) => ({ ...p, paymentId: String(p.paymentId || (p as any)._id || '').trim() }))
+      .filter((p) => p.paymentId !== '');
 
     // 1. Group payments by leadId for type inference
     const paymentsByLead: Record<string, Payment[]> = {};
@@ -193,7 +199,7 @@ export async function GET(request: Request) {
       const statusLower = (p.paymentStatus || '').trim().toLowerCase();
 
       let status: 'paid' | 'unpaid' | 'partial' | 'overdue' = 'unpaid';
-      const isVerified = ['payment verified', 'payment confirmed', 'confirmed'].includes(statusLower);
+      const isVerified = isVerifiedPayment(p);
       const isPendingVer = ['pending verification', 'screenshot uploaded - pending verification'].includes(statusLower);
 
       if (isVerified) {
@@ -268,8 +274,7 @@ export async function GET(request: Request) {
 
     // Populate revenue
     for (const p of validPayments) {
-      const statusLower = (p.paymentStatus || '').trim().toLowerCase();
-      const isVerified = ['payment verified', 'payment confirmed', 'confirmed'].includes(statusLower);
+      const isVerified = isVerifiedPayment(p);
       if (!isVerified) continue;
 
       const m = getMonthName(p.verifiedAt || p.paymentLinkSentAt);
@@ -393,8 +398,7 @@ export async function GET(request: Request) {
 
     // Overall metrics
     const totalRevenue = validPayments.reduce((sum, p) => {
-      const statusLower = (p.paymentStatus || '').trim().toLowerCase();
-      const isVerified = ['payment verified', 'payment confirmed', 'confirmed'].includes(statusLower);
+      const isVerified = isVerifiedPayment(p);
       return sum + (isVerified ? (parseFloat(p.amount) || 0) : 0);
     }, 0);
 
@@ -416,18 +420,26 @@ export async function GET(request: Request) {
 
     const newClientsAdded = convertedLeads.filter((l) => isInMonth(l.date, istYear, istMonth)).length;
 
-    const totalSalesValue = convertedLeads.reduce((sum, l) => sum + safeNum(l.cost), 0);
+    // Accepted first projects and repeat sales, with the same balance rules as Clients.
+    const priceOf = (cost: unknown) => safeNum(String(cost ?? '').replace(/[^\d.]/g, ''));
+    const visibleLeadIds = new Set(leads.map((l) => l.leadId));
+    const acceptedRepeats = ((repeatRes?.entries || []) as any[]).filter(
+      (e) => visibleLeadIds.has(e.clientLeadId) && !['lead', 'proposal'].includes(repeatSaleStage(e))
+    );
+    const accounts = leads.map((l) =>
+      clientAccount(paymentsByLead[l.leadId] ?? [], [
+        ...(l.proposalAccepted ? [{ id: '', cost: priceOf(l.cost), status: l.status as string | undefined }] : []),
+        ...acceptedRepeats.filter((e) => e.clientLeadId === l.leadId).map((e) => ({ id: String(e._id), cost: priceOf(e.cost) })),
+      ], ((paymentsRes?.openExtras || []) as any[]).filter((x) => x.leadId === l.leadId))
+    );
+    const totalSalesValue = accounts.reduce((sum, a) => sum + a.sold, 0);
 
     const totalCollectionValue = validPayments.reduce((sum, p) => {
-      const statusLower = (p.paymentStatus || '').trim().toLowerCase();
-      const isVerified = ['payment verified', 'payment confirmed', 'confirmed'].includes(statusLower);
+      const isVerified = isVerifiedPayment(p);
       return sum + (isVerified ? safeNum(p.amount) : 0);
     }, 0);
 
-    const totalPendingAmount = convertedLeads.reduce((sum, l) => {
-      const rem = safeNum(l.remainingAmount);
-      return sum + (rem > 0 ? rem : 0);
-    }, 0);
+    const totalPendingAmount = accounts.reduce((sum, a) => sum + a.outstanding, 0);
 
     const serviceClientCounts: Record<string, number> = {};
     for (const lead of convertedLeads) {
@@ -453,7 +465,10 @@ export async function GET(request: Request) {
     const shootsFuture = shoots.filter((s) => s.shootDate > todayIST).length;
     const shootsPast = shoots.filter((s) => s.shootDate < todayIST && s.shootDate !== '').length;
 
-    const thisMonthShoots = shoots.filter((s) => isInMonth(s.shootDate, istYear, istMonth));
+    // A rescheduled shoot leaves its cancelled record behind, extras included.
+    const thisMonthShoots = shoots.filter(
+      (s) => isInMonth(s.shootDate, istYear, istMonth) && !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
+    );
 
     let shootExtraHoursSummary = 0;
     for (const s of thisMonthShoots) {

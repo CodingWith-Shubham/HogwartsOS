@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { UpsellCrossSell, UPSELL_CROSSSELL_STATUSES } from "../models/upsellCrossSell.models.js";
 import { Client } from "../models/client.models.js";
+import { Shoot } from "../models/shoot.models.js";
+import { isEditingOnlySale, withRealStatus } from "../utils/progress.js";
 import { ApiResponse } from "../utils/api-response.js";
 import { ApiError } from "../utils/api-error.js";
 import { asyncHandler } from "../utils/async-handler.js";
@@ -19,18 +21,7 @@ const assertPipelineRole = (req) => {
     }
 };
 
-const EDITING_ONLY_SERVICE_REGEX = /only[\s-]*editing/i;
-const MARKETING_SERVICE_REGEX = /only[\s-]*marketing/i;
-
-/**
- * Editing-only bypass: true only when there are editing services and NO shoot services.
- */
-const detectEditingOnly = (services) => {
-    if (!Array.isArray(services) || services.length === 0) return false;
-    const hasEditing = services.some(s => EDITING_ONLY_SERVICE_REGEX.test(s || ''));
-    const hasShootServices = services.some(s => !EDITING_ONLY_SERVICE_REGEX.test(s || '') && !MARKETING_SERVICE_REGEX.test(s || ''));
-    return hasEditing && !hasShootServices;
-};
+const SALE_TYPES = ["upsell", "crosssell", "newsale"];
 
 /**
  * Allowed forward transitions. The payment_done → editing transition is the
@@ -58,10 +49,23 @@ const resolveClient = async (rawClientId) => {
     return Client.findOne({ leadId: id });
 };
 
+/** A sale may only point at work done for the same client. */
+const assertLinkBelongsToClient = async (linkedType, linkedId, client) => {
+    let owner = null;
+    if (linkedType === "original") owner = linkedId;
+    if (linkedType === "shoot") owner = (await Shoot.findOne({ shootId: linkedId }))?.leadId;
+    if (linkedType === "sale" && mongoose.isValidObjectId(linkedId)) {
+        owner = (await UpsellCrossSell.findById(linkedId))?.clientLeadId;
+    }
+    if (!owner || owner !== client.leadId) {
+        throw new ApiError(400, "The project or episode does not belong to this client");
+    }
+};
+
 /**
  * POST /api/v1/upsell-crosssell
  * Initiate an upsell or cross-sell for an EXISTING client.
- * Body: { clientId | clientLeadId | existingClientId, type, services[], cost, assignedTo, notes, editingOnly? }
+ * Body: { clientId | clientLeadId | existingClientId, type, services[]?, cost, assignedTo, notes, editingOnly? }
  */
 const createUpsellCrossSell = asyncHandler(async (req, res) => {
     assertPipelineRole(req);
@@ -75,7 +79,11 @@ const createUpsellCrossSell = asyncHandler(async (req, res) => {
         cost,
         assignedTo,
         notes,
-        editingOnly
+        editingOnly,
+        linkedType,
+        linkedId,
+        linkedLabel,
+        episodeName
     } = req.body;
 
     const client = await resolveClient(rawClientId || clientLeadId || existingClientId);
@@ -83,22 +91,28 @@ const createUpsellCrossSell = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Existing client not found");
     }
 
-    if (!["upsell", "crosssell", "newsale"].includes(type)) {
+    if (!SALE_TYPES.includes(type)) {
         throw new ApiError(400, "type must be either 'upsell', 'crosssell', or 'newsale'");
     }
 
     const serviceList = Array.isArray(services)
         ? services.map((s) => String(s).trim()).filter(Boolean)
         : [];
-    if (serviceList.length === 0) {
-        throw new ApiError(400, "At least one service is required");
-    }
+    // Usually empty: the services are chosen in the proposal.
 
+
+    const link = { linkedType: "", linkedId: "", linkedLabel: "" };
+    if (["original", "sale", "shoot"].includes(linkedType) && linkedId) {
+        await assertLinkBelongsToClient(linkedType, String(linkedId), client);
+        link.linkedType = linkedType;
+        link.linkedId = String(linkedId);
+        link.linkedLabel = String(linkedLabel || "").trim().slice(0, 200);
+    }
 
     // Bypass flag: explicit body flag wins; otherwise derived from the services.
     const editingOnlyFlag = typeof editingOnly === "boolean"
         ? editingOnly
-        : detectEditingOnly(serviceList);
+        : isEditingOnlySale({ services: serviceList });
 
     const entry = await UpsellCrossSell.create({
         clientId: client._id,
@@ -111,6 +125,8 @@ const createUpsellCrossSell = asyncHandler(async (req, res) => {
         cost: Number(cost || 0),
         assignedTo: assignedTo || req.user?.name || "",
         notes: notes || "",
+        ...link,
+        episodeName: String(episodeName || "").trim().slice(0, 200),
         reachout_done: "yes",
         editingOnly: editingOnlyFlag,
         status: "initiated"
@@ -135,9 +151,7 @@ const getUpsellCrossSells = asyncHandler(async (req, res) => {
 
     const filter = {};
     if (req.query.type) filter.type = req.query.type;
-    if (req.query.status) filter.status = req.query.status;
     if (req.query.clientLeadId) filter.clientLeadId = req.query.clientLeadId;
-    if (req.query.editingOnly !== undefined) filter.editingOnly = req.query.editingOnly === "true";
     if (req.query.clientId) {
         const client = await resolveClient(req.query.clientId);
         filter.$or = [
@@ -146,9 +160,7 @@ const getUpsellCrossSells = asyncHandler(async (req, res) => {
         ];
     }
 
-    let query = UpsellCrossSell.find(filter).sort({ createdAt: -1 });
-    if (req.query.limit) query = query.limit(Number(req.query.limit));
-    let entries = await query;
+    let entries = await UpsellCrossSell.find(filter).sort({ createdAt: -1 });
 
     const user = req.user;
     if (user && user.role === "sales") {
@@ -161,13 +173,10 @@ const getUpsellCrossSells = asyncHandler(async (req, res) => {
         });
     }
 
-    entries = entries.map(e => {
-        const obj = typeof e.toObject === 'function' ? e.toObject() : { ...e };
-        if (obj.deliverable_sets && (!obj.deliverableSets || obj.deliverableSets.length === 0)) {
-            obj.deliverableSets = obj.deliverable_sets;
-        }
-        return obj;
-    });
+    entries = await withRealStatus(entries);
+    if (req.query.status) entries = entries.filter((e) => e.status === req.query.status);
+    if (req.query.editingOnly !== undefined) entries = entries.filter((e) => e.editingOnly === (req.query.editingOnly === "true"));
+    if (req.query.limit) entries = entries.slice(0, Number(req.query.limit));
 
     return res.status(200).json(new ApiResponse(200, { entries }, "Upsell/cross-sell entries retrieved"));
 });
@@ -334,10 +343,7 @@ const getUpsellCrossSellById = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Upsell/cross-sell entry not found");
     }
 
-    const obj = typeof entry.toObject === 'function' ? entry.toObject() : { ...entry };
-    if (obj.deliverable_sets && (!obj.deliverableSets || obj.deliverableSets.length === 0)) {
-        obj.deliverableSets = obj.deliverable_sets;
-    }
+    const [obj] = await withRealStatus([entry]);
 
     return res.status(200).json(new ApiResponse(200, { entry: obj }, "Entry retrieved"));
 });
@@ -355,11 +361,13 @@ const updateUpsellCrossSell = asyncHandler(async (req, res) => {
     }
 
     const allowed = [
+        "type",
         "cost",
         "assignedTo",
         "notes",
         "services",
         "editingOnly",
+        "episodeName",
         "proposalAccepted",
         "proposalRevoked",
         "proposalRevokeReason",
@@ -371,13 +379,17 @@ const updateUpsellCrossSell = asyncHandler(async (req, res) => {
         if (req.body[key] !== undefined) updates[key] = req.body[key];
     }
 
+    if (updates.type !== undefined && !SALE_TYPES.includes(updates.type)) {
+        throw new ApiError(400, "type must be either 'upsell', 'crosssell', or 'newsale'");
+    }
+
     if (updates.services !== undefined) {
         if (!Array.isArray(updates.services) || updates.services.length === 0) {
             throw new ApiError(400, "services must be a non-empty array");
         }
         updates.services = updates.services.map((s) => String(s).trim()).filter(Boolean);
         if (updates.editingOnly === undefined) {
-            updates.editingOnly = detectEditingOnly(updates.services);
+            updates.editingOnly = isEditingOnlySale({ services: updates.services });
         }
     }
     if (updates.cost !== undefined) updates.cost = Number(updates.cost || 0);
@@ -406,9 +418,12 @@ const updateUpsellCrossSellStatus = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Upsell/cross-sell entry not found");
     }
 
-    if (entry.status === status) {
+    // The screen shows the real status, so moves are checked against that one.
+    const [current] = await withRealStatus([entry]);
+
+    if (current.status === status) {
         // Idempotent — still allow link updates for the current stage.
-        const linkUpdates = {};
+        const linkUpdates = { status };
         if (proposalLink !== undefined) linkUpdates.proposalLink = proposalLink;
         if (paymentLink !== undefined) linkUpdates.paymentLink = paymentLink;
         if (shootLink !== undefined) linkUpdates.shootLink = shootLink;
@@ -416,16 +431,23 @@ const updateUpsellCrossSellStatus = asyncHandler(async (req, res) => {
         return res.status(200).json(new ApiResponse(200, { entry: updated }, "Entry already at this status"));
     }
 
-    const allowed = ALLOWED_TRANSITIONS[entry.status] || [];
+    // The payment and shoot forms report their step after saving. The sale may already be
+    // further along by then (a payment came in, another set was filmed), so it stays there.
+    const order = UPSELL_CROSSSELL_STATUSES;
+    if (["payment_sent", "shoot_scheduled"].includes(status) && order.indexOf(current.status) > order.indexOf(status)) {
+        return res.status(200).json(new ApiResponse(200, { entry: current }, "Entry is already past this status"));
+    }
+
+    const allowed = ALLOWED_TRANSITIONS[current.status] || [];
     if (!allowed.includes(status)) {
-        throw new ApiError(400, `Invalid status transition: '${entry.status}' → '${status}'`);
+        throw new ApiError(400, `Invalid status transition: '${current.status}' → '${status}'`);
     }
 
     // Editing-only bypass guard — shoot stages only apply to shoot-based services.
-    if (entry.editingOnly && ["shoot_scheduled", "shoot_done"].includes(status)) {
+    if (current.editingOnly && ["shoot_scheduled", "shoot_done"].includes(status)) {
         throw new ApiError(400, "This entry is editing-only — shoot stages are skipped. Go payment_done → editing.");
     }
-    if (!entry.editingOnly && entry.status === "payment_done" && status === "editing") {
+    if (!current.editingOnly && current.status === "payment_done" && status === "editing") {
         throw new ApiError(400, "Shoot stages cannot be skipped for shoot-based services");
     }
 
@@ -440,6 +462,7 @@ const updateUpsellCrossSellStatus = asyncHandler(async (req, res) => {
         updates.proposalAccepted = false;
         updates.proposalRevoked = false;
         updates.proposalRevokeReason = "";
+        updates.proposalSentAt = new Date().toISOString();
     }
 
     const updated = await UpsellCrossSell.findByIdAndUpdate(entry._id, { $set: updates }, { new: true });
@@ -531,12 +554,13 @@ const assignEditorToUpsell = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Upsell/cross-sell entry not found");
     }
 
-    const isReady = entry.editingOnly
-        ? entry.status === "payment_done"
-        : entry.status === "shoot_done";
+    const [current] = await withRealStatus([entry]);
+    const isReady = current.editingOnly
+        ? current.status === "payment_done"
+        : current.status === "shoot_done";
 
     if (!isReady) {
-        throw new ApiError(400, `Entry is not ready for editor assignment (current status: ${entry.status})`);
+        throw new ApiError(400, `Entry is not ready for editor assignment (current status: ${current.status})`);
     }
 
     const updated = await UpsellCrossSell.findByIdAndUpdate(

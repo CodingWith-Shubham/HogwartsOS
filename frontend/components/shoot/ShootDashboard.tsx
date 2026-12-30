@@ -28,6 +28,7 @@ import { Pagination, PaginationContent, PaginationItem, PaginationLink, Paginati
 import { toast } from 'sonner';
 import { ScheduleShootDialog, type ScheduleDialogLead } from '@/components/pipeline/ScheduleShootDialog';
 import { isSpaceOnlyShoot } from '@/components/pipeline/stageDialogShared';
+import { agreedHours, hoursText } from '@/components/pipeline/stageDialogShared';
 import type { Shoot } from '@/lib/sheets/types';
 import type { User } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -40,6 +41,11 @@ const UPLOAD_DRIVE_LINK_URL =
 interface ShootDashboardProps {
   initialShoots: Shoot[];
 }
+
+type ExtraCounts = { extraCamera?: string; extraTeleprompter?: string; extraDurationHours?: string };
+const hasExtras = (x: ExtraCounts) =>
+  [x.extraCamera, x.extraTeleprompter, x.extraDurationHours].some((n) => Number(n) > 0);
+const isBillingExtras = (shoot: Shoot) => ['yes', 'true'].includes(String(shoot.addonHasAddons).toLowerCase());
 
 interface PostShootForm {
   extraCamera: string;
@@ -311,6 +317,7 @@ function ShootCalendar({
 function ShootCard({
   shoot,
   onEdit,
+  onEditBooking,
   onUpload,
   onConfirmHandover,
   uploadValue,
@@ -326,6 +333,7 @@ function ShootCard({
 }: {
   shoot: Shoot;
   onEdit: (shoot: Shoot) => void;
+  onEditBooking: (shoot: Shoot) => void;
   onUpload: (shoot: Shoot) => void;
   onConfirmHandover: (shoot: Shoot) => void;
   uploadValue: string;
@@ -389,8 +397,9 @@ function ShootCard({
 
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
           {[
-            ['Studio time', shoot.studioTime || 'Not set'],
-            ['Record time', shoot.recordTime || 'Not set'],
+            ['Duration', hoursText(agreedHours(shoot)) || 'Not set'],
+            ...(shoot.scopeChanges ? [['Added after the proposal', shoot.scopeChanges]] : []),
+            ...(shoot.episodeLabel ? [['Episode', shoot.episodeLabel]] : []),
             ...(isSpaceOnlyShoot(shoot) ? [] : [['Cameras', shoot.camera || '1']]),
             ['Teleprompter', isYes(shoot.teleprompter) ? 'Yes' : 'No'],
             ['Behind the scenes', isYes(shoot.bts) ? 'Yes' : 'No'],
@@ -405,8 +414,13 @@ function ShootCard({
         {!uploaded ? (
           <div className="space-y-3 border-t border-border pt-3">
             <div className="flex gap-2 flex-wrap">
+              {!['cancelled', 'conflict'].includes(shoot.bookingStatus ?? '') && (
+                <Button variant="outline" size="sm" onClick={() => onEditBooking(shoot)}>
+                  Edit shoot
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => onEdit(shoot)}>
-                Edit shoot details
+                Post-shoot details and extras
               </Button>
               {shoot.bookingStatus === 'tentative' && onCancelShoot && (
                 <Button
@@ -505,13 +519,14 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
   const [cancellingShootId, setCancellingShootId] = useState<string | null>(null);
   const [showAllShoots, setShowAllShoots] = useState(false);
   const [rescheduleShoot, setRescheduleShoot] = useState<Shoot | null>(null);
+  const [editingBooking, setEditingBooking] = useState(false);
   const [activeTab, setActiveTab] = useState('today');
   const tabsRef = useRef<HTMLDivElement>(null);
   const [postShootForm, setPostShootForm] = useState<PostShootForm>({
     extraCamera: '0',
     extraTeleprompter: '0',
     extraDurationHours: '0',
-    addonHasAddons: 'no',
+    addonHasAddons: 'yes',
     recordTime: '',
     studioTime: '',
     testimonials: '',
@@ -643,7 +658,8 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
       extraCamera: shoot.extraCamera || '0',
       extraTeleprompter: shoot.extraTeleprompter || '0',
       extraDurationHours: shoot.extraDurationHours || '0',
-      addonHasAddons: 'no',
+      // Yes by default. It only stays No where someone entered extras and chose not to bill them.
+      addonHasAddons: hasExtras(shoot) && !isBillingExtras(shoot) ? 'no' : 'yes',
       recordTime: shoot.recordTime || '',
       studioTime: shoot.studioTime || '',
       testimonials: shoot.testimonials || '',
@@ -663,7 +679,9 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
           extra_camera: postShootForm.extraCamera,
           extra_teleprompter: postShootForm.extraTeleprompter,
           extra_duration_hours: postShootForm.extraDurationHours,
-          has_addons: postShootForm.addonHasAddons === 'yes',
+          // Yes with nothing entered would ask Sales to price an empty add-on. Extras agreed
+          // at booking, such as behind the scenes, have no number here and must stay billed.
+          has_addons: postShootForm.addonHasAddons === 'yes' && (hasExtras(postShootForm) || isBillingExtras(editShoot)),
           shoot_notes: postShootForm.shootNotes,
           testimonials: postShootForm.testimonials,
           record_time: postShootForm.recordTime,
@@ -797,6 +815,10 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
               key={shoot.id}
               shoot={shoot}
               onEdit={openEdit}
+              onEditBooking={(item) => {
+                setEditingBooking(true);
+                setRescheduleShoot(item);
+              }}
               onUpload={uploadDriveLink}
               onConfirmHandover={confirmHandover}
               onCancelShoot={cancelShoot}
@@ -951,6 +973,7 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
                     variant="outline"
                     size="sm"
                     onClick={() => {
+                      setEditingBooking(false);
                       setRescheduleShoot(detail);
                       setDetail(null);
                     }}
@@ -976,6 +999,7 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
         lead={rescheduleLead}
         existingShoots={shoots}
         rescheduleShoot={rescheduleShoot}
+        editBooking={editingBooking}
         onSuccess={async () => {
           await refreshShoots(true, true);
         }}
@@ -984,8 +1008,8 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
       <Dialog open={Boolean(editShoot)} onOpenChange={(open) => !open && setEditShoot(null)}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit Post-Shoot Details</DialogTitle>
-            <DialogDescription>Save changes before footage is uploaded.</DialogDescription>
+            <DialogTitle>Post-shoot details and extras</DialogTitle>
+            <DialogDescription>What was used on the day. Fill this in before the footage is uploaded.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
@@ -1022,6 +1046,13 @@ export function ShootDashboard({ initialShoots }: ShootDashboardProps) {
                   <SelectItem value="no">No</SelectItem>
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">
+                {postShootForm.addonHasAddons === 'yes'
+                  ? hasExtras(postShootForm) || (editShoot && isBillingExtras(editShoot))
+                    ? 'Sales will price these extras and bill the client.'
+                    : 'Enter the extras used. With all of them at 0, nothing is billed.'
+                  : 'The client will not be billed for extras.'}
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="recordTime">Record Time</Label>

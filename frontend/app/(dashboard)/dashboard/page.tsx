@@ -1,10 +1,12 @@
 'use client';
 
+import { addonStatus, billableAddons } from '@/lib/shoot-addons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Columns } from '@/components/shared/Charts';
 import { ChevronRight } from 'lucide-react';
 import { PageHeader } from '@/components/shared/PageHeader';
+import { FilterChips } from '@/components/shared/FilterChips';
 import { StatCard } from '@/components/shared/StatCard';
 import { DashboardShimmer } from '@/components/shared/ShimmerLoader';
 import { Button } from '@/components/ui/button';
@@ -12,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatDate, formatINR } from '@/lib/formatter';
 import { isPendingPaymentVerification } from '@/lib/sheets/payment-utils';
 import { countByStage, leadStage, repeatSaleStage, STAGES, type StageId } from '@/lib/stages';
+import { PERIODS, periodRange, rangeQuery, type Period } from '@/lib/period';
 import { cn } from '@/lib/utils';
 
 const DAY = 86_400_000;
@@ -98,10 +101,16 @@ export default function DashboardPage() {
     const tentative = active.filter((s) => s.bookingStatus === 'tentative' && s.shootDate >= today);
     const missingFootage = active.filter((s) => s.shootDate && s.shootDate < today && !isTrue(s.driveLinkUploaded));
 
+    const addons = billableAddons(data.shoots);
+    const addonsToVerify = addons.filter((s) => addonStatus(s) === 'screenshot_received');
+    const addonsToPrice = addons.filter((s) => addonStatus(s) === 'pending');
+
     const attention = [
       { items: overdue, urgent: true, title: `${plural(overdue.length, 'edit')} past deadline`, detail: names(overdue, 'clientName'), href: '/manager?tab=task_board' },
       { items: toVerify, urgent: true, title: `${plural(toVerify.length, 'payment')} to verify`, detail: names(toVerify, 'name'), href: '/sales?tab=payments' },
       { items: repeatToVerify, urgent: true, title: `${plural(repeatToVerify.length, 'repeat-sale payment')} to verify`, detail: names(repeatToVerify, 'clientName'), href: '/repeat-sales?stage=payment' },
+      { items: addonsToVerify, urgent: true, title: `${plural(addonsToVerify.length, 'extra equipment payment')} to verify`, detail: names(addonsToVerify, 'clientName'), href: '/manager?tab=extra_equipment' },
+      { items: addonsToPrice, title: `${plural(addonsToPrice.length, 'shoot')} with extras to price`, detail: names(addonsToPrice, 'clientName'), href: '/manager?tab=extra_equipment' },
       { items: missingFootage, urgent: true, title: `${plural(missingFootage.length, 'shoot')} without footage uploaded`, detail: names(missingFootage, 'clientName'), href: '/shoot' },
       { items: reviews, title: `${plural(reviews.length, 'draft')} ready for review`, detail: names(reviews, 'clientName'), href: '/manager?tab=verify_editor_work' },
       { items: tentative, title: `${plural(tentative.length, 'tentative booking')} to confirm`, detail: names(tentative, 'clientName'), href: '/sales?tab=calendar' },
@@ -144,7 +153,7 @@ export default function DashboardPage() {
   return (
     <div>
       <PageHeader
-        title="Today"
+        title="Dashboard"
         description={new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
       />
 
@@ -153,6 +162,8 @@ export default function DashboardPage() {
           The last refresh failed, so these figures may be out of date.
         </p>
       )}
+
+      <Activity />
 
       <PipelineTable leadCounts={view.leadCounts} repeatCounts={view.repeatCounts} />
 
@@ -279,6 +290,58 @@ export default function DashboardPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+/** The same five counts for whichever period is chosen. */
+function Activity() {
+  const [period, setPeriod] = useState<Period>('monthly');
+  const [result, setResult] = useState<{ period: Period; data: any } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/dashboard/activity?${rangeQuery(periodRange(period))}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('Request failed');
+        const data = await res.json();
+        if (current) {
+          setResult({ period, data });
+          setFailed(false);
+        }
+      } catch {
+        if (current) setFailed(true);
+      }
+    };
+    void load();
+    const interval = setInterval(load, 30_000);
+    return () => {
+      current = false;
+      clearInterval(interval);
+    };
+  }, [period]);
+
+  const { startDate, endDate } = periodRange(period);
+  const range = !startDate ? 'Everything so far' : startDate === endDate ? formatDate(startDate) : `${formatDate(startDate)} to ${formatDate(endDate)}`;
+  // Never show one period's figures under another period's name.
+  const data = result?.period === period ? result.data : null;
+  const show = (value: number | undefined) => (data ? value ?? 0 : failed ? '–' : '…');
+
+  return (
+    <section aria-label="Activity" className="mb-6">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-muted-foreground">{failed && !data ? 'These figures could not load. Trying again.' : range}</p>
+        <FilterChips label="Period" options={PERIODS} value={period} onChange={setPeriod} />
+      </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-live="polite">
+        <StatCard title="Leads added" value={show(data?.leadsAdded)} />
+        <StatCard title="Proposals sent" value={show(data?.proposalsSent)} />
+        <StatCard title="Payments received" value={show(data?.paymentsReceived)} description={data ? formatINR(data.amountReceived ?? 0) : undefined} />
+        <StatCard title="Shoots completed" value={show(data?.shootsCompleted)} />
+        <StatCard title="Edits delivered" value={show(data?.editsDelivered)} />
+      </div>
+    </section>
   );
 }
 

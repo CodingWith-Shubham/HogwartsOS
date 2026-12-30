@@ -16,11 +16,18 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@
 import { Camera, CalendarPlus, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/auth-context';
+import { authFetch } from '@/lib/auth-fetch';
+import { postWebhook } from '@/lib/editing';
+import { quotedScope, scopeAdditions } from './shootScope';
 import type { Shoot } from '@/lib/sheets/types';
 import {
   SCHEDULE_SHOOT_WEBHOOK_URL,
   FALLBACK_SHOOT_MEMBERS,
   TimeOfDaySelect,
+  agreedHours,
+  cameraCount,
+  hoursText,
+  serviceLabel,
   calculateEndTime,
   getAssignedSalespersonName,
   isSpaceOnlyService,
@@ -69,6 +76,16 @@ export interface ScheduleShootDialogProps {
    * ("Only space" bookings skip n8n and are saved directly to the backend.)
    */
   rescheduleShoot?: Shoot | null;
+  /**
+   * With `rescheduleShoot`: turn a tentative hold into a confirmed booking. Keeps its
+   * date, time and set, and takes duration and options from the proposal.
+   */
+  confirmHold?: boolean;
+  /**
+   * With `rescheduleShoot`: edit the booking with every field filled in, date and time
+   * included. A new invite goes out only when the slot, set or crew changes.
+   */
+  editBooking?: boolean;
   /** Called after all shoots were scheduled — e.g. advance pipeline status. */
   onSuccess?: () => void | Promise<void>;
 }
@@ -81,9 +98,7 @@ const DEFAULT_SCHEDULE_FORM = {
   camera: '1',
   teleprompter: 'No',
   bts: 'No',
-  recordTime: '',
   setName: '',
-  studioTime: '',
   shootMemberName: FALLBACK_SHOOT_MEMBERS[0].name,
   shootMemberEmail: FALLBACK_SHOOT_MEMBERS[0].email,
   deliverableSetIndex: 0,
@@ -98,9 +113,12 @@ export function ScheduleShootDialog({
   extraPayload,
   mode = 'confirmed',
   rescheduleShoot = null,
+  confirmHold = false,
+  editBooking = false,
   onSuccess,
 }: ScheduleShootDialogProps) {
-  const { users } = useAuth();
+  const { users, user } = useAuth();
+  const hideContactInfo = user?.role === 'shoot' || user?.role === 'editor';
 
   const shootMembers = useMemo(() => {
     const list = users.filter((u) => u.role === 'shoot' && u.isActive !== false);
@@ -122,8 +140,12 @@ export function ScheduleShootDialog({
     return shootMembers;
   }, [shootMembers, rescheduleShoot]);
 
-  // Derived unscheduled sets
-  const leadDeliverableSets = lead?.deliverableSets || (lead as any)?.deliverable_sets;
+  // A slot can be held before any proposal exists. The pitched service stands in for the set.
+  const quotedSets: any[] = lead?.deliverableSets || (lead as any)?.deliverable_sets || [];
+  const hasQuote = quotedSets.length > 0;
+  const pitched = lead?.servicePitched;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the lead object owns both inputs
+  const leadDeliverableSets = useMemo(() => (hasQuote ? quotedSets : [{ serviceName: pitched || 'Shoot' }]), [lead]);
   const leadId = lead?.leadId;
 
   const unscheduledSets = useMemo(() => {
@@ -135,7 +157,7 @@ export function ScheduleShootDialog({
     // as the original client's shoots and would falsely appear as already scheduled.
     const upsellId = lead?.upsellCrossSellId ?? '';
     const leadShoots = existingShoots.filter(s => {
-      if (s.leadId !== leadId) return false;
+      if (s.leadId !== leadId || String(s.isEditingOnly) === 'true') return false;
       if (s.bookingStatus === 'cancelled' || s.bookingStatus === 'conflict') return false;
       if (upsellId) {
         // Upsell context: only consider shoots that belong to this upsell entry
@@ -162,6 +184,10 @@ export function ScheduleShootDialog({
   const [scheduleForm, setScheduleForm] = useState(DEFAULT_SCHEDULE_FORM);
   const [schedulingShoot, setSchedulingShoot] = useState(false);
   const [conflictError, setConflictError] = useState('');
+  const [scopeDecision, setScopeDecision] = useState<'' | 'included' | 'charged'>('');
+  const [extraPrice, setExtraPrice] = useState('');
+  const [bankAccount, setBankAccount] = useState('ICICI Bank');
+  const [memberPicked, setMemberPicked] = useState(false);
   const [bookingMode, setBookingMode] = useState<'confirmed' | 'tentative'>(mode);
 
   // ── "Only space" (studio rental) detection ─────────────────────────────────
@@ -194,6 +220,9 @@ export function ScheduleShootDialog({
   useEffect(() => {
     if (!open) return;
     setConflictError('');
+    setScopeDecision('');
+    setExtraPrice('');
+    setMemberPicked(false);
 
     if (rescheduleShoot) {
       // ── Reschedule mode ────────────────────────────────────────────────────
@@ -202,7 +231,7 @@ export function ScheduleShootDialog({
       // Tentative holds stay tentative (direct backend save, no n8n); confirmed
       // shoots go through the unchanged n8n schedule-shoot webhook again —
       // except "Only space" bookings, which always save directly (no n8n).
-      setBookingMode(rescheduleShoot.bookingStatus === 'tentative' ? 'tentative' : 'confirmed');
+      setBookingMode(!confirmHold && rescheduleShoot.bookingStatus === 'tentative' ? 'tentative' : 'confirmed');
       const storedIndex = Number(rescheduleShoot.deliverableSetIndex ?? 0);
       const memberName = rescheduleShoot.shootMemberName || shootMembers[0]?.name || FALLBACK_SHOOT_MEMBERS[0].name;
       const memberEmail = rescheduleShoot.shootMemberEmail || shootMembers[0]?.email || FALLBACK_SHOOT_MEMBERS[0].email;
@@ -215,9 +244,15 @@ export function ScheduleShootDialog({
         camera: rescheduleShoot.camera || '1',
         teleprompter: rescheduleShoot.teleprompter || 'No',
         bts: rescheduleShoot.bts || 'No',
-        recordTime: rescheduleShoot.recordTime || '',
+        ...(confirmHold
+          ? {
+              shootDate: rescheduleShoot.shootDate || '',
+              shootStartTime: rescheduleShoot.shootStartTime || '',
+              ...mergeQuote(rescheduleShoot, storedIndex),
+            }
+          : {}),
+        ...(editBooking ? bookedSlot(rescheduleShoot) : {}),
         setName: rescheduleShoot.setName || '',
-        studioTime: rescheduleShoot.studioTime || '',
         shootMemberName: memberName,
         shootMemberEmail: memberEmail,
         deliverableSetIndex: storedIndex,
@@ -226,22 +261,174 @@ export function ScheduleShootDialog({
       return;
     }
 
-    setSelectedSetIndex(null);
     setBookingMode(mode);
+    // One thing to schedule means no list to pick from.
+    if (unscheduledSets.length === 1) handleSelectSet(unscheduledSets[0].originalIndex);
+    else setSelectedSetIndex(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode, rescheduleShoot]);
+  }, [open, mode, rescheduleShoot, confirmHold, editBooking]);
+
+  // ── What an edit changes ───────────────────────────────────────────────────
+  const booked = editBooking && rescheduleShoot ? rescheduleShoot : null;
+  // These are on the calendar invite, so changing one needs a new booking and invite.
+  const slotChanged = booked
+    ? scheduleForm.shootDate !== (booked.shootDate || '') ||
+      (!spaceOnly &&
+        (scheduleForm.shootStartTime !== (booked.shootStartTime || '') ||
+          scheduleForm.shootEndTime !== (booked.shootEndTime || ''))) ||
+      scheduleForm.setName !== (booked.setName || '') ||
+      (Boolean(booked.shootMemberName) && scheduleForm.shootMemberName !== booked.shootMemberName) ||
+      (Boolean(booked.shootMemberEmail) && scheduleForm.shootMemberEmail !== booked.shootMemberEmail) ||
+      (!booked.shootMemberName && memberPicked)
+    : false;
+  const cameraChanged = booked ? !spaceOnly && scheduleForm.camera !== (booked.camera || '1') : false;
+  const nothingChanged = Boolean(booked) && !slotChanged && !cameraChanged;
+  // One add-on bill per shoot: a second charge would overwrite the first.
+  const alreadyBilled = Boolean(
+    rescheduleShoot && ['yes', 'true'].includes(String(rescheduleShoot.addonHasAddons).toLowerCase())
+  );
+
+  // ── Scope compared with the proposal ───────────────────────────────────────
+  // A plain reschedule compares with the booking itself: its extras were settled before.
+  const scopeBase = useMemo(() => {
+    if (spaceOnly || selectedSetIndex === null) return null;
+    if (rescheduleShoot && !confirmHold) return quotedScope(rescheduleShoot);
+    return hasQuote ? quotedScope(leadDeliverableSets[selectedSetIndex]) : null;
+  }, [spaceOnly, selectedSetIndex, rescheduleShoot, confirmHold, hasQuote, leadDeliverableSets]);
+  const additions = scopeBase ? scopeAdditions(scopeBase, scheduleForm) : null;
+  // A hold is not a promise yet, so the price question waits until it is confirmed.
+  const askScope = bookingMode === 'confirmed' && Boolean(additions?.labels.length);
+
+  /** After booking: finds the new shoot, so extras are tracked on that same booking. */
+  const findBooking = async (): Promise<Shoot | undefined> => {
+    // n8n creates confirmed shoots, which can take a moment to appear.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
+      const res = await authFetch(`/api/shoots?leadId=${encodeURIComponent(lead?.leadId ?? '')}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      const known = new Set(existingShoots.map((s) => s.shootId));
+      const found = ((data.shoots ?? []) as Shoot[]).find(
+        (s) =>
+          !known.has(s.shootId) &&
+          s.shootDate === scheduleForm.shootDate &&
+          (spaceOnly || s.shootStartTime === scheduleForm.shootStartTime) &&
+          !['cancelled', 'conflict'].includes(s.bookingStatus ?? '')
+      );
+      if (found) return found;
+    }
+    return undefined;
+  };
+
+  /** `sameBooking` is set when the shoot was updated in place, so there is nothing to carry over. */
+  const saveScope = async (sameBooking?: Shoot) => {
+    const old = rescheduleShoot;
+    const carry =
+      !sameBooking &&
+      Boolean(
+        old &&
+          (alreadyBilled ||
+            old.scopeChanges ||
+            old.shootNotes ||
+            old.testimonials ||
+            [old.extraCamera, old.extraTeleprompter, old.extraDurationHours].some((n) => Number(n) > 0))
+      );
+    if (!askScope && !carry) return;
+    const put = async (body: Record<string, unknown>) => {
+      const res = await authFetch('/api/shoots', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error('The booking was saved, but not the extras');
+    };
+    try {
+      const booking = sameBooking ?? (await findBooking());
+      if (!booking) throw new Error('The new booking has not appeared yet');
+      if (carry) await put({ shootId: booking.shootId, carryExtrasFrom: rescheduleShoot?.shootId });
+      if (!askScope || !additions) return;
+
+      const charged = scopeDecision === 'charged';
+      await put({
+        shootId: booking.shootId,
+        scopeChanges: [old?.scopeChanges, ...additions.labels].filter(Boolean).join(', '),
+        scopeDecision: old?.scopeDecision === 'charged' ? 'charged' : scopeDecision,
+        ...(charged
+          ? {
+              addonHasAddons: 'yes',
+              extraCamera: String(additions.extraCameras),
+              extraTeleprompter: String(additions.extraTeleprompter),
+              extraDurationHours: String(additions.extraHours),
+              additionalCost: extraPrice,
+              addonPaymentStatus: 'price_set',
+            }
+          : {}),
+      });
+      if (!charged) return;
+      try {
+        await postWebhook('/send-addon-payment-link', {
+          shoot_id: booking.shootId,
+          client_name: lead?.name ?? '',
+          client_email: lead?.clientEmail ?? '',
+          extra_camera: String(additions.extraCameras),
+          extra_teleprompter: String(additions.extraTeleprompter),
+          extra_duration_hours: String(additions.extraHours),
+          additional_items: additions.labels.join(', '),
+          additional_cost: extraPrice,
+          bank_account: bankAccount,
+        });
+        toast.success('Additional proposal sent to the client');
+      } catch {
+        // Back to "Needs a price", where it can be sent again.
+        await put({ shootId: booking.shootId, addonPaymentStatus: 'pending' });
+        throw new Error('The additional proposal was not sent. Send it from Sales, Shoot add-ons.');
+      }
+    } catch (error) {
+      toast.error('Shoot booked, but the extras need attention', {
+        description: `${error instanceof Error ? error.message : 'Unknown error'}. Extras: ${additions?.labels.join(', ') || 'from the earlier booking'}.`,
+        duration: 12000,
+      });
+    }
+  };
+
+  /** Proposal values win over what was guessed when the slot was held. */
+  function mergeQuote(held: Shoot, storedIndex: number) {
+    const quoted = hasQuote ? quotedScope(leadDeliverableSets[storedIndex % 100]) : null;
+    const totalHours = quoted?.totalHours || held.totalHours || '';
+    return {
+      totalHours,
+      shootEndTime: calculateEndTime(held.shootStartTime, totalHours),
+      camera: quoted?.camera || held.camera || '1',
+      teleprompter: quoted?.teleprompter === 'Yes' ? 'Yes' : held.teleprompter || 'No',
+      bts: quoted?.bts === 'Yes' ? 'Yes' : held.bts || 'No',
+    };
+  }
+
+  /** The date and time as booked. Older records can lack a duration, so it comes from the times. */
+  function bookedSlot(shoot: Shoot) {
+    const mins = (time: string) => {
+      const [h, m] = (time || '').split(':').map(Number);
+      return h * 60 + (m || 0);
+    };
+    const span = (mins(shoot.shootEndTime) - mins(shoot.shootStartTime)) / 60;
+    return {
+      shootDate: shoot.shootDate || '',
+      shootStartTime: shoot.shootStartTime || '',
+      shootEndTime: shoot.shootEndTime || '',
+      totalHours: agreedHours(shoot) || (span > 0 ? String(span) : ''),
+    };
+  }
 
   const handleSelectSet = (index: number) => {
-    const deliverableSets = lead?.deliverableSets || (lead as any)?.deliverable_sets;
-    const ds = deliverableSets ? deliverableSets[index] : null;
+    const ds = leadDeliverableSets[index] ?? null;
     const svcName = (ds?.serviceName || '').trim();
     const isSpaceOnlySet = /only[\s-]*space/i.test(svcName);
 
     setScheduleForm({
       ...DEFAULT_SCHEDULE_FORM,
-      camera: ds?.camera || prefill?.camera || '1',
-      recordTime: ds?.recordTime || prefill?.recordTime || '',
-      studioTime: ds?.studioTime || prefill?.studioTime || '',
+      camera: cameraCount(ds?.camera) || cameraCount(prefill?.camera) || '1',
+      teleprompter: ds?.teleprompter || 'No',
+      bts: ds?.bts || 'No',
+      totalHours: agreedHours(ds) || agreedHours(prefill),
       // Auto-fetch shoot time window + studio from proposal (Only space only)
       ...(isSpaceOnlySet ? {
         shootStartTime: ds?.shootStartTime || ds?.shoot_start_time || '',
@@ -261,6 +448,7 @@ export function ScheduleShootDialog({
 
   const handleScheduleMemberChange = (name: string) => {
     const member = shootMembers.find((item) => item.name === name) ?? shootMembers[0] ?? FALLBACK_SHOOT_MEMBERS[0];
+    setMemberPicked(true);
     setScheduleForm((prev) => ({
       ...prev,
       shootMemberName: member.name,
@@ -284,6 +472,45 @@ export function ScheduleShootDialog({
   const handleScheduleShoot = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!lead || selectedSetIndex === null) return;
+    if (!spaceOnly && !scheduleForm.shootStartTime) {
+      toast.error('Choose a start time');
+      return;
+    }
+    if (askScope && !scopeDecision) {
+      toast.error('Choose whether the extras are included or charged');
+      return;
+    }
+    if (askScope && scopeDecision === 'charged' && !(Number(extraPrice) > 0)) {
+      toast.error('Enter the extra charge');
+      return;
+    }
+
+    // Same slot, set and crew: update this booking and leave the calendar invite alone.
+    if (booked && !slotChanged) {
+      setSchedulingShoot(true);
+      try {
+        const res = await authFetch('/api/shoots', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ shootId: booked.shootId, camera: scheduleForm.camera }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || 'The shoot was not updated');
+        }
+        toast.success('Shoot updated');
+        await saveScope(booked);
+        onOpenChange(false);
+        await onSuccess?.();
+      } catch (error) {
+        toast.error('Failed to update shoot', {
+          description: error instanceof Error ? error.message : 'Unknown error',
+        });
+      } finally {
+        setSchedulingShoot(false);
+      }
+      return;
+    }
 
     // Room-based conflict detection: a conflict is shown ONLY when the shoot
     // being booked/rescheduled overlaps in time with an existing shoot in the
@@ -305,9 +532,10 @@ export function ScheduleShootDialog({
         return scheduleForm.setName === existingShoot.setName || scheduleForm.setName === 'Entire Studio' || existingShoot.setName === 'Entire Studio';
       });
 
-      if (conflict) {
-        setConflictError(`The set "${conflict.setName || 'Entire Studio'}" is already booked for ${conflict.clientName} from ${conflict.shootStartTime} to ${conflict.shootEndTime}. Please confirm this is intentional before proceeding.`);
-        // Warn but allow going through by clearing conflict if they click again
+      // Stop the first time. Submitting again with the warning showing goes ahead.
+      if (conflict && !conflictError) {
+        setConflictError(`${conflict.setName || 'Entire Studio'} is ${conflict.bookingStatus === 'tentative' ? 'held' : 'booked'} for ${conflict.clientName} from ${conflict.shootStartTime} to ${conflict.shootEndTime}. Submit again to book it anyway.`);
+        return;
       }
     }
     // Tentative mode: no conflict checks at all — multiple clients may hold the same slot.
@@ -328,11 +556,15 @@ export function ScheduleShootDialog({
         ? rescheduleShoot.upsellCrossSellId
         : undefined);
 
+    const finish = () => {
+      if (isReschedule || unscheduledSets.length <= 1) onOpenChange(false);
+      else setSelectedSetIndex(null);
+    };
+
     // Best-effort restore of the original shoot if booking the new slot fails.
     const restoreOriginalShoot = async () => {
       if (!rescheduleShoot) return;
       try {
-        const { authFetch } = await import('@/lib/auth-fetch');
         await authFetch('/api/shoots', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -356,7 +588,6 @@ export function ScheduleShootDialog({
         // Step 1 (reschedule only): release the OLD shoot first so it disappears
         // from Today/Upcoming and both calendars, and so the unchanged n8n
         // workflow's duplicate/conflict checks don't trip on the old booking.
-        const { authFetch } = await import('@/lib/auth-fetch');
         const releaseRes = await authFetch(`/api/shoots/${rescheduleShoot.shootId}/reschedule`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -378,7 +609,6 @@ export function ScheduleShootDialog({
         // bookings never call the n8n schedule-shoot webhook: they have no
         // start/end time, camera or hours, and sending empty values would
         // crash the workflow's calendar step.
-        const { authFetch } = await import('@/lib/auth-fetch');
         const payload = {
           leadId: lead.leadId,
           clientName: lead.name,
@@ -391,11 +621,11 @@ export function ScheduleShootDialog({
           camera: scheduleForm.camera,
           teleprompter: scheduleForm.teleprompter,
           bts: scheduleForm.bts,
-          recordTime: scheduleForm.recordTime,
+          recordTime: hoursText(scheduleForm.totalHours),
           setName: effectiveUpsellId
             ? `${scheduleForm.setName} ||| UPSELL:${effectiveUpsellId}`
             : scheduleForm.setName,
-          studioTime: scheduleForm.studioTime,
+          studioTime: hoursText(scheduleForm.totalHours),
           assignedTo,
           shootMemberName: scheduleForm.shootMemberName,
           shootMemberEmail: scheduleForm.shootMemberEmail,
@@ -405,7 +635,8 @@ export function ScheduleShootDialog({
               ? ((existingShoots.length + 1) * 100 + (scheduleForm.deliverableSetIndex || 0))
               : scheduleForm.deliverableSetIndex,
           bookingStatus: bookingMode,
-          serviceName: activeServiceName,
+          // Older studio-only bookings have no service saved. Without it they would get crew times.
+          serviceName: spaceOnly && !isSpaceOnlyService(activeServiceName) ? 'Only space' : activeServiceName,
           ...(effectiveUpsellId ? { upsell_crosssell_id: effectiveUpsellId } : {}),
           ...(extraPayload ?? {}),
         };
@@ -423,16 +654,11 @@ export function ScheduleShootDialog({
 
         toast.success(
           bookingMode === 'tentative'
-            ? (isReschedule
-                ? 'Tentative hold rescheduled! Slot will be confirmed when payment is received first.'
-                : 'Tentative hold placed! Slot will be confirmed when payment is received first.')
-            : (isReschedule ? 'Shoot rescheduled successfully!' : 'Shoot scheduled successfully!')
+            ? (isReschedule ? (booked ? 'Hold updated. It is not confirmed yet.' : 'Hold moved. It is not confirmed yet.') : 'Slot held. It is not confirmed yet.')
+            : confirmHold ? 'Booking confirmed' : booked ? 'Shoot updated' : (isReschedule ? 'Shoot rescheduled' : 'Shoot scheduled')
         );
-        if (isReschedule) {
-          onOpenChange(false);
-        } else {
-          setSelectedSetIndex(null);
-        }
+        await saveScope();
+        finish();
         await onSuccess?.();
         return;
       }
@@ -449,11 +675,11 @@ export function ScheduleShootDialog({
         camera: scheduleForm.camera,
         teleprompter: scheduleForm.teleprompter,
         bts: scheduleForm.bts,
-        record_time: scheduleForm.recordTime,
+        record_time: hoursText(scheduleForm.totalHours),
         set_name: effectiveUpsellId
           ? `${scheduleForm.setName} ||| UPSELL:${effectiveUpsellId}`
           : scheduleForm.setName,
-        studio_time: scheduleForm.studioTime,
+        studio_time: hoursText(scheduleForm.totalHours),
         assigned_to: assignedTo,
         shoot_member_name: scheduleForm.shootMemberName,
         shoot_member_email: scheduleForm.shootMemberEmail,
@@ -489,12 +715,9 @@ export function ScheduleShootDialog({
 
       if (!response.ok) throw new Error(`Failed to ${isReschedule ? 'reschedule' : 'schedule'} shoot`);
 
-      toast.success(isReschedule ? 'Shoot rescheduled successfully!' : 'Shoot scheduled successfully!');
-      if (isReschedule) {
-        onOpenChange(false);
-      } else {
-        setSelectedSetIndex(null);
-      }
+      toast.success(confirmHold ? 'Booking confirmed' : booked ? 'Shoot updated' : isReschedule ? 'Shoot rescheduled' : 'Shoot scheduled');
+      await saveScope();
+      finish();
       await onSuccess?.();
     } catch (error) {
       await restoreOriginalShoot();
@@ -515,9 +738,15 @@ export function ScheduleShootDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{rescheduleShoot ? 'Reschedule Shoot' : 'Schedule Shoot'}</DialogTitle>
+          <DialogTitle>{confirmHold ? 'Confirm held slot' : editBooking ? 'Edit shoot' : rescheduleShoot ? 'Reschedule Shoot' : mode === 'tentative' ? 'Hold slot' : 'Schedule Shoot'}</DialogTitle>
           <DialogDescription>
-            {rescheduleShoot
+            {confirmHold
+              ? 'The held date and time, with the options from the proposal.'
+              : editBooking
+              ? 'Change the booked date, time, set, crew or cameras.'
+              : !rescheduleShoot && mode === 'tentative'
+              ? 'A tentative hold. The client gets no invite, and others can still hold the same slot.'
+              : rescheduleShoot
               ? 'Pick a new date & time for this shoot — everything else is prefilled from the existing booking.'
               : 'Send shoot details to the production team.'}
           </DialogDescription>
@@ -531,14 +760,18 @@ export function ScheduleShootDialog({
                   <p className="text-xs text-muted-foreground">Client Name</p>
                   <p className="font-medium">{lead.name || '-'}</p>
                 </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Contact Number</p>
-                  <p>{lead.phoneNumber || '-'}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Email ID</p>
-                  <p className="truncate">{lead.clientEmail || '-'}</p>
-                </div>
+                {!hideContactInfo && (
+                  <>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Contact Number</p>
+                      <p>{lead.phoneNumber || '-'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Email ID</p>
+                      <p className="truncate">{lead.clientEmail || '-'}</p>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
@@ -555,11 +788,10 @@ export function ScheduleShootDialog({
                       <div key={set.originalIndex} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-md bg-card gap-4">
                         <div className="space-y-1">
                           <p className="font-medium text-sm text-primary">
-                            {set.serviceName || 'Service'}
+                            {serviceLabel(set.serviceName) || 'Service'}
                           </p>
                           <div className="text-xs text-muted-foreground flex flex-wrap gap-x-3 gap-y-1">
-                            {set.recordTime && <span>Record: {set.recordTime}</span>}
-                            {set.studioTime && <span>Studio: {set.studioTime}</span>}
+                            {agreedHours(set) && <span>{hoursText(agreedHours(set))}</span>}
                             {set.podcastEdit && set.podcastEdit !== '0' && <span>Podcast: {set.podcastEdit}</span>}
                             {set.reelEdit && set.reelEdit !== '0' && <span>Reels: {set.reelEdit}</span>}
                             {set.longFormatVideo && set.longFormatVideo !== '0' && <span>Long Form: {set.longFormatVideo}</span>}
@@ -567,7 +799,7 @@ export function ScheduleShootDialog({
                         </div>
                         <Button size="sm" onClick={() => handleSelectSet(set.originalIndex)}>
                           <CalendarPlus className="mr-1.5 h-4 w-4" />
-                          Schedule This Shoot
+                          {mode === 'tentative' ? 'Hold slot' : 'Schedule This Shoot'}
                         </Button>
                       </div>
                     ))}
@@ -582,7 +814,7 @@ export function ScheduleShootDialog({
               </div>
             ) : (
               <form onSubmit={handleScheduleShoot} className="space-y-5 animate-in fade-in slide-in-from-bottom-2">
-                {!rescheduleShoot && (
+                {!rescheduleShoot && unscheduledSets.length > 1 && (
                   <div className="flex items-center gap-2 mb-2">
                     <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedSetIndex(null)} className="-ml-3 text-muted-foreground">
                       <ArrowLeft className="mr-1 h-4 w-4" />
@@ -593,11 +825,11 @@ export function ScheduleShootDialog({
 
                 <div className="space-y-4 rounded-md border border-border p-4">
                   <h4 className="font-semibold text-sm border-b pb-2 text-primary">
-                    {rescheduleShoot ? 'Rescheduling' : 'Scheduling'}: {(lead?.deliverableSets || (lead as any)?.deliverable_sets)?.[selectedSetIndex]?.serviceName || (rescheduleShoot ? 'Shoot' : 'Service')}
+                    {serviceLabel(leadDeliverableSets[selectedSetIndex]?.serviceName) || 'Shoot'}
                   </h4>
                   {spaceOnly && (
                     <div className="rounded-md border border-info/40 bg-info/10 px-3 py-2 text-xs text-info">
-                      Only space booking — no shoot crew, camera or time window is needed. Just pick the date, studio and member.
+                      Space only, so no crew, camera or time window. Pick the date, studio and member.
                     </div>
                   )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -643,14 +875,13 @@ export function ScheduleShootDialog({
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="totalHours">Total Hours</Label>
+                          <Label htmlFor="totalHours">Duration in hours</Label>
                           <Input
                             id="totalHours"
                             type="number"
                             min="0.25"
                             step="0.25"
                             required
-                            disabled={!scheduleForm.shootStartTime}
                             value={scheduleForm.totalHours}
                             onChange={(event) => {
                               const value = event.target.value;
@@ -661,7 +892,7 @@ export function ScheduleShootDialog({
                               }));
                               setConflictError('');
                             }}
-                            placeholder={scheduleForm.shootStartTime ? 'e.g. 1.5' : 'Select a start time first'}
+                            placeholder="1.5"
                           />
                           <p className="text-xs text-muted-foreground">End time is calculated automatically.</p>
                         </div>
@@ -677,12 +908,10 @@ export function ScheduleShootDialog({
                       </>
                     )}
 
+                    {/* Set in the proposal, so nobody changes them while booking. */}
                     <div className="space-y-2">
                       <Label htmlFor="teleprompter">Teleprompter</Label>
-                      <Select
-                        value={scheduleForm.teleprompter}
-                        onValueChange={(value) => setScheduleForm(prev => ({ ...prev, teleprompter: value }))}
-                      >
+                      <Select value={scheduleForm.teleprompter} disabled>
                         <SelectTrigger id="teleprompter"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="No">No</SelectItem>
@@ -691,25 +920,14 @@ export function ScheduleShootDialog({
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="bts">BTS Required</Label>
-                      <Select
-                        value={scheduleForm.bts}
-                        onValueChange={(value) => setScheduleForm(prev => ({ ...prev, bts: value }))}
-                      >
+                      <Label htmlFor="bts">Behind the scenes</Label>
+                      <Select value={scheduleForm.bts} disabled>
                         <SelectTrigger id="bts"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="No">No</SelectItem>
                           <SelectItem value="Yes">Yes</SelectItem>
                         </SelectContent>
                       </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="recordTime">Record Time</Label>
-                      <Input
-                        id="recordTime"
-                        value={scheduleForm.recordTime}
-                        onChange={(e) => setScheduleForm(prev => ({ ...prev, recordTime: e.target.value }))}
-                      />
                     </div>
 
                     <div className="space-y-2">
@@ -734,14 +952,6 @@ export function ScheduleShootDialog({
                           <SelectItem value="Outdoor Shoot">Outdoor Shoot</SelectItem>
                         </SelectContent>
                       </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="studioTime">Studio Time</Label>
-                      <Input
-                        id="studioTime"
-                        value={scheduleForm.studioTime}
-                        onChange={(e) => setScheduleForm(prev => ({ ...prev, studioTime: e.target.value }))}
-                      />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="shootMember">Shoot Member</Label>
@@ -772,23 +982,91 @@ export function ScheduleShootDialog({
                   </div>
                 </div>
 
+                {askScope && additions && (
+                  <fieldset className="space-y-3 rounded-md border border-warning/50 bg-warning/10 p-4">
+                    <legend className="sr-only">Changes to the agreed scope</legend>
+                    <p className="text-sm font-medium">
+                      Not in the {rescheduleShoot && !confirmHold ? 'original booking' : 'proposal'}: {additions.labels.join(', ')}
+                    </p>
+                    {([
+                      ['included', 'Include at current price', 'The client pays nothing extra.'],
+                      ['charged', 'Charge extra', 'Sends an additional proposal and tracks the payment on this booking.'],
+                    ] as const).filter(([value]) => value === 'included' || !alreadyBilled).map(([value, label, hint]) => (
+                      <label key={value} className="flex cursor-pointer items-start gap-2 text-sm">
+                        <input
+                          type="radio"
+                          name="scopeDecision"
+                          className="mt-1 accent-primary"
+                          checked={scopeDecision === value}
+                          onChange={() => setScopeDecision(value)}
+                        />
+                        <span>
+                          <span className="block font-medium">{label}</span>
+                          <span className="block text-[13px] text-muted-foreground">{hint}</span>
+                        </span>
+                      </label>
+                    ))}
+                    {alreadyBilled && (
+                      <p className="text-[13px] text-muted-foreground">
+                        To charge for this, add it in Post-shoot details and extras. This shoot already has add-ons there.
+                      </p>
+                    )}
+                    {scopeDecision === 'charged' && (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-2">
+                          <Label htmlFor="extraPrice">Extra charge in ₹</Label>
+                          <Input id="extraPrice" type="number" min="1" step="0.01" value={extraPrice} onChange={(e) => setExtraPrice(e.target.value)} />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="extraBank">Bank account</Label>
+                          <Select value={bankAccount} onValueChange={setBankAccount}>
+                            <SelectTrigger id="extraBank"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="ICICI Bank">ICICI Bank</SelectItem>
+                              <SelectItem value="Axis Bank">Axis Bank</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    )}
+                  </fieldset>
+                )}
+
                 {conflictError && (
                   <div className="rounded-md border border-danger/50 bg-danger/10 px-3 py-2 text-sm text-danger">
                     {conflictError}
                   </div>
                 )}
 
+                {booked && !nothingChanged && bookingMode === 'confirmed' && !spaceOnly && (
+                  <p className="text-[13px] text-muted-foreground">
+                    {slotChanged
+                      ? 'Saving sends a new calendar invite.'
+                      : 'The calendar invite stays as it is.'}
+                  </p>
+                )}
+
                 <DialogFooter>
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => (rescheduleShoot ? onOpenChange(false) : setSelectedSetIndex(null))}
+                    onClick={() => (rescheduleShoot || unscheduledSets.length <= 1 ? onOpenChange(false) : setSelectedSetIndex(null))}
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={schedulingShoot || (!spaceOnly && !scheduleForm.totalHours)}>
+                  <Button type="submit" disabled={schedulingShoot || nothingChanged || (!spaceOnly && !scheduleForm.totalHours)}>
                     <Camera className="mr-1.5 h-4 w-4" />
-                    {rescheduleShoot ? (schedulingShoot ? 'Rescheduling…' : 'Reschedule Shoot') : 'Send to Shoot Team'}
+                    {schedulingShoot
+                      ? 'Saving…'
+                      : confirmHold
+                        ? 'Confirm booking'
+                        : editBooking
+                          ? 'Save changes'
+                        : rescheduleShoot
+                          ? 'Reschedule Shoot'
+                          : bookingMode === 'tentative'
+                            ? 'Hold slot'
+                            : 'Send to Shoot Team'}
                   </Button>
                 </DialogFooter>
               </form>

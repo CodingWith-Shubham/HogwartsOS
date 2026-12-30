@@ -7,6 +7,7 @@ import {
   Scissors,
   Clapperboard,
   Megaphone,
+  MessageCircle,
   Wallet,
   BarChart3,
   Settings,
@@ -31,11 +32,12 @@ export interface NavItem {
 const SELL: UserRole[] = ['manager', 'admin', 'super_admin', 'sales'];
 
 export const NAV_ITEMS: NavItem[] = [
-  { label: 'Today', href: '/dashboard', icon: LayoutDashboard, roles: ['manager', 'super_admin'] },
+  { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, roles: ['manager', 'super_admin'] },
 
   { label: 'Leads', href: '/sales', icon: Inbox, group: 'Sell', roles: SELL },
   { label: 'Clients', href: '/clients', icon: Users, group: 'Sell', roles: SELL },
   { label: 'Repeat sales', href: '/repeat-sales', icon: Repeat, group: 'Sell', roles: SELL },
+  { label: 'WhatsApp', href: '/whatsapp', icon: MessageCircle, group: 'Sell', roles: SELL },
 
   { label: 'Production', href: '/manager', icon: Clapperboard, group: 'Produce', roles: ['manager', 'admin', 'super_admin'] },
   { label: 'Shoots', href: '/shoot', icon: Camera, group: 'Produce', roles: ['manager', 'super_admin', 'shoot'] },

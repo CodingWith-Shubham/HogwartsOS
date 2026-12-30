@@ -28,6 +28,8 @@ import { useAuth } from '@/lib/auth-context';
 import type { EditingProject, Lead, Shoot } from '@/lib/sheets/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { ShootAddons } from '@/components/shoot/ShootAddons';
+import { addonNeedsAction, billableAddons } from '@/lib/shoot-addons';
 import { ManagerTaskBoard } from '@/components/manager/ManagerTaskBoard';
 import { findAssignedSalespersonEmail, findClientEmail, isExtraRevisionNeeded, postWebhook } from '@/lib/editing';
 import type { UpsellCrossSellEntry } from '@/components/clients/UpsellCrossSellPipeline';
@@ -266,6 +268,7 @@ export default function ManagerPage() {
 
   const [footageReadyPage, setFootageReadyPage] = useState(1);
   const [draftReadyPage, setDraftReadyPage] = useState(1);
+  const [withClientPage, setWithClientPage] = useState(1);
   const [extraRevisionNeededPage, setExtraRevisionNeededPage] = useState(1);
   const [completedPage, setCompletedPage] = useState(1);
   
@@ -319,7 +322,10 @@ export default function ManagerPage() {
             maxFreeRevisions: t.maxFreeRevisions || 0,
             extraRevisionApproved: t.extraRevisionApproved || false,
             extraRevisionCost: t.extraRevisionCost || "0",
-            editorComment: t.editorComment || ''
+            editorComment: t.editorComment || '',
+            episodeLabel: t.episodeLabel || '',
+            draftSentToClientAt: t.draftSentToClientAt || '',
+            draftResentAt: t.draftResentAt || ''
           }));
           setEditing([...projects, ...mappedTasks]);
         }
@@ -347,6 +353,12 @@ export default function ManagerPage() {
       clearInterval(interval);
     };
   }, []);
+
+  const refreshShoots = async () => {
+    const response = await authFetch('/api/shoots?managerView=true', { cache: 'no-store' });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) setShoots(data.shoots ?? []);
+  };
 
   const editingRef = useRef(editing);
   const editorsRef = useRef(editors);
@@ -406,7 +418,7 @@ export default function ManagerPage() {
 
 
 
-  const refreshEditing = async () => {
+  const refreshEditing = async (): Promise<EditingProject[] | null> => {
     const response = await authFetch('/api/editing', { cache: 'no-store' });
     const data = await response.json();
     if (response.ok) {
@@ -433,7 +445,9 @@ export default function ManagerPage() {
         editId: p.editId || p._id || Math.random().toString(),
       }));
       setEditing([...mappedProjects, ...mappedTasks]);
+      return [...mappedProjects, ...mappedTasks];
     }
+    return null;
   };
 
   const refreshMarketing = async () => {
@@ -618,6 +632,47 @@ export default function ManagerPage() {
     }
   };
 
+  const emailDraft = (edit: EditingProject, clientEmail: string) =>
+    postWebhook('/send-draft-to-client', {
+      edit_id: edit.editId,
+      client_name: edit.clientName,
+      client_email: clientEmail,
+      draft_link: edit.currentDraftLink,
+      revision_count: edit.revisionCount,
+      assigned_salesperson_email: findAssignedSalespersonEmail(edit, leads),
+    });
+
+  /** Emails the same draft of the same work item again. Nothing new is created and its step does not change. */
+  const resendDraft = async (edit: EditingProject) => {
+    const clientEmail = findClientEmail(edit, leads);
+    if (!clientEmail) {
+      toast.error('Client email is missing', { description: 'Add it to the client first.' });
+      return;
+    }
+    setSendingDraftId(edit.editId);
+    try {
+      // The client may have answered since this list loaded.
+      const latest = (await refreshEditing())?.find((item) => item.editId === edit.editId);
+      if (!latest) throw new Error('This draft could not be checked. Please try again.');
+      if (latest.status !== 'Draft Sent') {
+        toast.info('The client has already answered this draft');
+        return;
+      }
+      await emailDraft(latest, clientEmail);
+      const saved = await authFetch('/api/editing', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: edit.editId, draftResentAt: new Date().toISOString() }),
+      });
+      toast.success('Draft sent again', saved.ok ? undefined : { description: 'The date was not saved.' });
+      await refreshEditing();
+    } catch (error) {
+      toast.error('The draft was not sent again', { description: error instanceof Error ? error.message : undefined });
+    } finally {
+      setSendingDraftId(null);
+    }
+  };
+
   const sendDraftToClient = async (edit: EditingProject) => {
     const clientEmail = findClientEmail(edit, leads);
     if (!clientEmail) {
@@ -629,14 +684,7 @@ export default function ManagerPage() {
 
     setSendingDraftId(edit.editId);
     try {
-      await postWebhook('/send-draft-to-client', {
-        edit_id: edit.editId,
-        client_name: edit.clientName,
-        client_email: clientEmail,
-        draft_link: edit.currentDraftLink,
-        revision_count: edit.revisionCount,
-        assigned_salesperson_email: findAssignedSalespersonEmail(edit, leads),
-      });
+      await emailDraft(edit, clientEmail);
 
       // Update the status in the database so it persists across refreshes
       await authFetch('/api/editing', {
@@ -722,14 +770,17 @@ export default function ManagerPage() {
   const sendFinalDelivery = async (edit: EditingProject, type: 'video' | 'hard_drive') => {
     setDeliveringId(edit.editId);
     try {
-      await authFetch('/api/editing', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          taskId: edit.editId,
-          status: 'Completed'
-        })
-      });
+      // Sending again only repeats the email.
+      if (edit.status !== 'Completed') {
+        await authFetch('/api/editing', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            taskId: edit.editId,
+            status: 'Completed'
+          })
+        });
+      }
       
       const draftLinkToSend = finalDraftLinks[edit.editId] ?? edit.currentDraftLink ?? edit.dataLink;
       const endpoint = type === 'video' ? '/send-final-video' : '/hard-drive-handover';
@@ -754,7 +805,11 @@ export default function ManagerPage() {
   const activeProjects = leads.filter(
     (lead) => lead.proposalAccepted && !['closed', 'delivered'].includes(lead.status?.trim().toLowerCase() || '')
   ).length;
-  const pendingApprovals = editing.filter((edit) => edit.status === 'Draft Sent').length;
+  // Oldest first: those clients need a nudge.
+  const withClient = editing
+    .filter((edit) => edit.status === 'Draft Sent')
+    .sort((a, b) => (a.draftSentToClientAt || '').localeCompare(b.draftSentToClientAt || ''));
+  const clientsPending = new Set(withClient.map((edit) => edit.leadId || edit.clientName)).size;
   const availableEditors = editorWorkload.filter((workload) => workloadLevel(workload.totalDeliverables) === 'Free').length;
   // Detects "Only space" (studio rental) shoots. Fast path: the serviceName
   // stored on the shoot; fallback for legacy shoots resolves the service from
@@ -800,6 +855,7 @@ export default function ManagerPage() {
   );
   const inEditing = editing.filter((edit) => ['Editing', 'Assigned', 'In Progress', 'Correction Requested'].includes(edit.status));
   const draftReady = editing.filter((edit) => edit.status === 'Draft Ready');
+  const addonsWaiting = billableAddons(shoots).filter(addonNeedsAction).length;
   const extraRevisionNeeded = editing.filter(isExtraRevisionNeeded);
   const finishedEdits = editing.filter((edit) => ['Client Satisfied', 'Completed'].includes(edit.status));
 
@@ -837,7 +893,12 @@ export default function ManagerPage() {
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard title="Active projects" value={activeProjects} />
-        <StatCard title="Drafts with the client" value={pendingApprovals} />
+        <StatCard
+          title="Pending with client"
+          value={withClient.length}
+          description={withClient.length > 0 ? `${clientsPending} ${clientsPending === 1 ? 'client' : 'clients'}` : undefined}
+          onClick={() => setActiveTab('with_client')}
+        />
         <StatCard title="Editors free" value={availableEditors} />
         <StatCard title="Earned from extra revisions" value={formatINR(revisionRevenue)} />
       </div>
@@ -849,7 +910,9 @@ export default function ManagerPage() {
               { value: 'assign_editor', label: 'Assign editors', count: footageReady.length },
               { value: 'task_board', label: 'Task board' },
               { value: 'verify_editor_work', label: 'Review drafts', count: draftReady.length },
+              { value: 'with_client', label: 'Pending with client', count: withClient.length },
               { value: 'revision_approval', label: 'Extra revisions', count: extraRevisionNeeded.length },
+              { value: 'extra_equipment', label: 'Extra equipment', count: addonsWaiting },
               { value: 'completed', label: 'Deliver', count: finishedEdits.length + spaceOnlyCompleted.length },
               { value: 'assign_marketing', label: 'Marketing', count: marketingTasks.length },
               { value: 'editor_workload', label: 'Workload' },
@@ -1049,17 +1112,10 @@ export default function ManagerPage() {
                             <Button size="sm" variant="secondary" onClick={() => { setFeedbackTask(edit); setFeedbackText(''); }}>
                               Ask for changes
                             </Button>
-                            {edit.status === 'Draft Sent' ? (
-                              <Button size="sm" disabled variant="outline" className="text-success border-success/40 bg-success/10">
-                                <CheckCircle className="mr-1.5 h-3.5 w-3.5" />
-                                Sent to client
-                              </Button>
-                            ) : (
-                              <Button size="sm" onClick={() => sendDraftToClient(edit)} disabled={sendingDraftId === edit.editId}>
-                                {sendingDraftId === edit.editId && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                                Send to client
-                              </Button>
-                            )}
+                            <Button size="sm" onClick={() => sendDraftToClient(edit)} disabled={sendingDraftId === edit.editId}>
+                              {sendingDraftId === edit.editId && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                              Send to client
+                            </Button>
                           </div>
                         </div>
                       ))}
@@ -1074,6 +1130,45 @@ export default function ManagerPage() {
               );
             })()
           )}
+        </CardContent>
+      </Card>
+    </TabsContent>
+
+    <TabsContent value="with_client" className="mt-0">
+      <Card className="mb-6">
+        <CardContent className="divide-y p-0">
+          {withClient.length === 0 ? (
+            <p className="px-5 py-8 text-center text-muted-foreground">No drafts are waiting on a client.</p>
+          ) : (
+            withClient.slice((withClientPage - 1) * 10, withClientPage * 10).map((edit) => (
+              <div key={edit.editId} className="grid gap-3 px-5 py-4 lg:grid-cols-[1.2fr_1fr_auto] lg:items-center">
+                <div>
+                  <p className="font-medium">{edit.clientName || 'Unnamed client'}</p>
+                  <p className="text-[13px] text-muted-foreground">
+                    {[edit.serviceType || 'Edit', edit.episodeLabel, edit.editorName].filter(Boolean).join(', ')}
+                  </p>
+                </div>
+                <p className="text-[13px] text-muted-foreground">
+                  {edit.draftSentToClientAt ? `Sent ${formatDate(edit.draftSentToClientAt)}` : 'Sent date not recorded'}
+                  {edit.draftResentAt ? `, resent ${formatDate(edit.draftResentAt)}` : ''}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {edit.currentDraftLink && (
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={edit.currentDraftLink} target="_blank" rel="noreferrer">
+                        View draft <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+                      </a>
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => resendDraft(edit)} disabled={sendingDraftId === edit.editId || !edit.currentDraftLink}>
+                    {sendingDraftId === edit.editId && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                    Resend
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+          {renderPagination(withClientPage, setWithClientPage, withClient.length)}
         </CardContent>
       </Card>
     </TabsContent>
@@ -1132,6 +1227,13 @@ export default function ManagerPage() {
           )}
         </CardContent>
       </Card>
+    </TabsContent>
+
+    <TabsContent value="extra_equipment" className="mt-0">
+      <p className="mb-3 text-muted-foreground">
+        Equipment and time used beyond the booking. Send the client a price, then check the payment screenshot.
+      </p>
+      <ShootAddons shoots={shoots} leads={leads} onRefresh={refreshShoots} />
     </TabsContent>
 
     <TabsContent value="completed" className="mt-0">

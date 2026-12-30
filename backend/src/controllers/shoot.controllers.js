@@ -1,3 +1,4 @@
+import { needsPricing, paidSoFar } from "../utils/extras.js";
 import { Shoot } from "../models/shoot.models.js";
 import { Client } from "../models/client.models.js";
 import { Payment } from "../models/payment.models.js";
@@ -7,6 +8,7 @@ import { ApiError } from "../utils/api-error.js";
 import { asyncHandler } from "../utils/async-handler.js";
 import { sendPushNotification } from "../services/notification.service.js";
 import { User } from "../models/user.models.js";
+import { episodeLabelsBySaleId } from "../utils/episode.js";
 
 const parseBoolean = (value, defaultValue = false) => {
     if (typeof value === "boolean") return value;
@@ -115,8 +117,10 @@ const getShoots = asyncHandler(async (req, res) => {
         shoots = shoots.filter(shoot => myLeadIds.has(shoot.leadId));
     }
 
+    const episodeLabels = await episodeLabelsBySaleId(shoots.map(s => s.upsellCrossSellId));
     const formatted = shoots.map(s => {
         const obj = s.toObject ? s.toObject() : s;
+        obj.episodeLabel = episodeLabels.get(s.upsellCrossSellId) || "";
         obj.id = s._id ? s._id.toString() : obj._id;
         if (obj.clientEmailId && !obj.emailId) {
             obj.emailId = obj.clientEmailId;
@@ -182,7 +186,11 @@ const createShoot = asyncHandler(async (req, res) => {
         bookingStatusNote: body.bookingStatusNote || ''
     });
 
-    if (upsellCrossSellId) {
+    // A tentative hold can be placed before a proposal is even sent, so it must not
+    // move the lead or the repeat sale forward. Only a confirmed shoot does.
+    if (shoot.bookingStatus === 'tentative') {
+        // Nothing to advance yet.
+    } else if (upsellCrossSellId) {
         // Update upsell status instead of main client lead
         const upsell = await UpsellCrossSell.findById(upsellCrossSellId);
         if (upsell && ["initiated", "proposal_sent", "payment_sent", "payment_done"].includes(upsell.status)) {
@@ -218,8 +226,10 @@ const createShoot = asyncHandler(async (req, res) => {
     }
 
     sendPushNotification({ userIds: notifyUserIds }, {
-        title: 'Shoot Scheduled',
-        message: `Shoot for ${shoot.clientName} scheduled on ${shoot.shootDate}.`,
+        title: shoot.bookingStatus === 'tentative' ? 'Slot held' : 'Shoot Scheduled',
+        message: shoot.bookingStatus === 'tentative'
+            ? `Tentative hold for ${shoot.clientName} on ${shoot.shootDate}. Not confirmed yet.`
+            : `Shoot for ${shoot.clientName} scheduled on ${shoot.shootDate}.`,
         href: '/shoot'
     }).catch(console.error);
 
@@ -229,6 +239,29 @@ const createShoot = asyncHandler(async (req, res) => {
 const updateShoot = asyncHandler(async (req, res) => {
     const { shootId } = req.params;
     const updates = { ...req.body };
+
+    // A rescheduled shoot is a new record. Extras agreed or paid on the old one move
+    // with it, without logging the payment a second time.
+    if (updates.carryExtrasFrom) {
+        const [previous, current] = await Promise.all([
+            Shoot.findOne({ shootId: updates.carryExtrasFrom }),
+            Shoot.findOne({ shootId })
+        ]);
+        if (!previous || !current || previous.leadId !== current.leadId) {
+            throw new ApiError(404, "Shoot not found");
+        }
+        const fields = [
+            "extraCamera", "extraTeleprompter", "extraDurationHours", "additionalCost", "addonHasAddons",
+            "addonPaymentStatus", "addonPricedAt", "addonScreenshot", "addonUtr", "addonVerifiedBy", "addonVerifiedAt",
+            "scopeChanges", "scopeDecision", "shootNotes", "testimonials"
+        ];
+        fields.forEach((field) => { current[field] = previous[field]; });
+        await current.save();
+        previous.addonHasAddons = "no";
+        await previous.save();
+        return res.status(200).json(new ApiResponse(200, { shoot: current }, "Extras moved to the new booking"));
+    }
+
     if (Object.prototype.hasOwnProperty.call(updates, "driveLinkUploaded")) {
         updates.driveLinkUploaded = parseBoolean(updates.driveLinkUploaded);
     }
@@ -240,6 +273,8 @@ const updateShoot = asyncHandler(async (req, res) => {
         updates.addonPaymentStatus = "Verified";
     }
 
+    if (updates.addonPaymentStatus === "price_set") updates.addonPricedAt = new Date().toISOString();
+
     // Intercept Addon verification
     let existingShoot = null;
     const isVerifyingAddon = updates.addonVerifiedBy || (updates.addonPaymentStatus && updates.addonPaymentStatus.toLowerCase() === "verified");
@@ -247,6 +282,7 @@ const updateShoot = asyncHandler(async (req, res) => {
         existingShoot = await Shoot.findOne({ shootId });
     }
 
+    const before = await Shoot.findOne({ shootId }).lean();
     const updated = await Shoot.findOneAndUpdate(
         { shootId },
         { $set: updates },
@@ -345,6 +381,14 @@ const updateShoot = asyncHandler(async (req, res) => {
         }
     }
 
+    if (needsPricing(before, updated)) {
+        sendPushNotification({ roles: ['manager', 'admin', 'super_admin'] }, {
+            title: 'Extra equipment needs a price',
+            message: `Extras were used on the shoot for ${updated.clientName}. Set a price to bill the client.`,
+            href: '/manager?tab=extra_equipment'
+        }).catch(console.error);
+    }
+
     if (updates.addonScreenshot && (!existingShoot || existingShoot.addonScreenshot !== updates.addonScreenshot)) {
         // Addon payment unverified (screenshot uploaded)
         const notifyUserIds = [];
@@ -359,10 +403,10 @@ const updateShoot = asyncHandler(async (req, res) => {
             });
             if (salesUser) notifyUserIds.push(salesUser._id);
         }
-        sendPushNotification({ userIds: notifyUserIds, roles: ['admin', 'super_admin'] }, {
-            title: 'Shoot Addon Payment needs verification',
-            message: `An addon payment screenshot for ${updated.clientName} has been uploaded.`,
-            href: '/manager'
+        sendPushNotification({ userIds: notifyUserIds, roles: ['manager', 'admin', 'super_admin'] }, {
+            title: 'Extra equipment payment to verify',
+            message: `${updated.clientName} sent a payment screenshot.`,
+            href: '/manager?tab=extra_equipment'
         }).catch(console.error);
     }
 
@@ -371,11 +415,10 @@ const updateShoot = asyncHandler(async (req, res) => {
     if (isVerifyingAddon && existingShoot && !wasAlreadyVerified) {
         const paymentAmount = Number(updated.additionalCost || 0);
         
-        // Calculate amountPaidSoFar by summing up existing payments
-        const previousPayments = await Payment.find({ leadId: updated.leadId });
-        const previousAmount = previousPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        const previousAmount = await paidSoFar(updated.leadId, updated.upsellCrossSellId);
 
-        await Payment.create({
+        // Verified without a price means no money changed hands, so there is nothing to record.
+        if (paymentAmount > 0) await Payment.create({
             paymentId: `PAY_${Date.now()}_ADDON`,
             leadId: updated.leadId,
             clientName: updated.clientName,
@@ -489,7 +532,8 @@ const deleteShoot = asyncHandler(async (req, res) => {
 const resolveShootConflicts = async (leadId, upsellCrossSellId = "") => {
     try {
         // Find the winner: the active shoot belonging to this lead/upsell.
-        const winnerFilter = { leadId, bookingStatus: { $in: ['tentative', 'confirmed'] } };
+        // Editing-only placeholders are not bookings, so they can never win a slot.
+        const winnerFilter = { leadId, isEditingOnly: { $ne: true }, bookingStatus: { $in: ['tentative', 'confirmed'] } };
         if (upsellCrossSellId) {
             winnerFilter.upsellCrossSellId = upsellCrossSellId;
         } else {
@@ -507,6 +551,16 @@ const resolveShootConflicts = async (leadId, upsellCrossSellId = "") => {
         if (winner.bookingStatus !== 'confirmed') {
             winner.bookingStatus = 'confirmed';
             winner.bookingStatusNote = 'Confirmed — payment received first';
+            // The hold may predate the proposal, so bring over the options agreed since.
+            const sale = upsellCrossSellId
+                ? await UpsellCrossSell.findById(upsellCrossSellId)
+                : await Client.findOne({ leadId });
+            const sets = (sale?.deliverableSets?.length ? sale.deliverableSets : sale?.deliverable_sets) || [];
+            const agreed = sets[Math.max(0, winner.deliverableSetIndex || 0) % 100];
+            if (agreed?.teleprompter === "Yes") winner.teleprompter = "Yes";
+            if (agreed?.bts === "Yes") winner.bts = "Yes";
+            const cameras = Number.parseInt(agreed?.camera, 10);
+            if (cameras > Number(winner.camera || 0)) winner.camera = String(cameras);
             await winner.save();
         }
 

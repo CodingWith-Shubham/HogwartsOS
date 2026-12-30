@@ -18,18 +18,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Expected multipart/form-data' }, { status: 400 });
     }
     
-    const formData = await request.formData();
-    
     const res = await fetch(`${backendUrl}/client-profiles/public/upload-attachment`, {
       method: 'POST',
       headers: {
         'Authorization': authHeader,
-        // Do NOT set Content-Type header manually for fetch with FormData.
+        'Content-Type': contentType,
       },
-      body: formData,
-    });
+      // Streamed, so a large video is never held in memory here.
+      body: request.body,
+      duplex: 'half',
+    } as RequestInit);
     
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
       return NextResponse.json({ error: data.message || 'Upload failed' }, { status: res.status });
     }

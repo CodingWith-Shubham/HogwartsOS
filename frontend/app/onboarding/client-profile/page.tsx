@@ -1,6 +1,7 @@
 'use client';
 
 import { ReferenceFiles } from '@/components/client-profile/ReferenceFiles';
+import { uploadAttachment } from '@/lib/upload-attachment';
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -233,13 +234,7 @@ function OnboardingForm() {
                       <ReferenceFiles
                         value={formData.attachments}
                         onBusyChange={setUploadingAttachment}
-                        upload={(body) =>
-                          fetch('/api/public/upload-attachment', {
-                            method: 'POST',
-                            headers: { Authorization: `Bearer ${token}` },
-                            body,
-                          })
-                        }
+                        upload={(file) => uploadAttachment(file, token ?? '')}
                         onAdd={(url) => setFormData((prev) => ({ ...prev, attachments: [...prev.attachments, url] }))}
                         onRemove={(url) => setFormData((prev) => ({ ...prev, attachments: prev.attachments.filter((a) => a !== url) }))}
                       />

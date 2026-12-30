@@ -33,7 +33,7 @@ function onTokenRefreshed(token: string | null) {
   refreshSubscribers = [];
 }
 
-async function tryRefreshToken(): Promise<string | null> {
+export async function refreshToken(): Promise<string | null> {
   try {
     const res = await fetch('/api/auth/refresh-token', { method: 'POST' });
     if (!res.ok) return null;
@@ -98,7 +98,7 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
     }
 
     isRefreshing = true;
-    const newToken = await tryRefreshToken();
+    const newToken = await refreshToken();
     isRefreshing = false;
     onTokenRefreshed(newToken);
 

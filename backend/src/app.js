@@ -40,8 +40,13 @@ app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 app.use(express.static('public'));
 app.use(cookieParser());
 
+// Large uploads come straight from the CRM's own pages, so its address is always allowed.
+const allowedOrigins = process.env.CORS_ORIGIN && [
+    ...process.env.CORS_ORIGIN.split(','), process.env.FRONTEND_URL || '', 'https://crm.hogwartsmedia.com'
+].map((origin) => origin.trim().replace(/\/+$/, '')).filter(Boolean);
+
 app.use(cors({
-    origin: process.env.CORS_ORIGIN?.split(',') || true,
+    origin: allowedOrigins || true,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"]

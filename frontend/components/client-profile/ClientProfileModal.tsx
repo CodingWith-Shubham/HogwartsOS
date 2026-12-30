@@ -60,6 +60,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { ReferenceFiles } from '@/components/client-profile/ReferenceFiles';
+import { uploadAttachment } from '@/lib/upload-attachment';
 import { useAuth } from '@/lib/auth-context';
 import { authFetch } from '@/lib/auth-fetch';
 import { toast } from 'sonner';
@@ -392,26 +393,12 @@ export function ClientProfileModal({
     if (!file) return;
 
     setUploadingProfilePic(true);
-    const form = new FormData();
-    form.append('attachment', file);
-
     try {
-      const res = await fetch('/api/client-profiles/upload-attachment', {
-        method: 'POST',
-        body: form,
-      });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setFormData((prev) => ({
-          ...prev,
-          profileImage: data.url,
-        }));
-        toast.success('Profile picture uploaded successfully');
-      } else {
-        toast.error(data.error || 'Failed to upload profile picture');
-      }
+      const url = await uploadAttachment(file);
+      setFormData((prev) => ({ ...prev, profileImage: url }));
+      toast.success('Profile picture uploaded successfully');
     } catch (err) {
-      toast.error('An error occurred during upload');
+      toast.error('The photo was not uploaded', { description: err instanceof Error ? err.message : undefined });
     } finally {
       setUploadingProfilePic(false);
     }
@@ -1099,7 +1086,7 @@ export function ClientProfileModal({
                         value={formData.attachments}
                         readOnly={!canEditAllFields}
                         onBusyChange={setUploadingAttachment}
-                        upload={(body) => authFetch('/api/client-profiles/upload-attachment', { method: 'POST', body })}
+                        upload={(file) => uploadAttachment(file)}
                         onAdd={(url) => setFormData((prev) => ({ ...prev, attachments: [...prev.attachments, url] }))}
                         onRemove={(url) => setFormData((prev) => ({ ...prev, attachments: prev.attachments.filter((a) => a !== url) }))}
                       />

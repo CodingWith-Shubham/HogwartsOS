@@ -7,7 +7,7 @@
  * Formats URL to consistently include `/api/v1` path prefix for API calls.
  */
 
-const DEFAULT_HOSTED_BACKEND = 'https://api.hogwartsstudios.com';
+export const DEFAULT_HOSTED_BACKEND = 'https://api.hogwartsstudios.com';
 const LOCAL_BACKEND = 'http://127.0.0.1:8000';
 
 let cachedBackendUrl: string | null = null;

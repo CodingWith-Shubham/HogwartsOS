@@ -21,8 +21,8 @@ export function ReferenceFiles({
   value: string[];
   onAdd: (url: string) => void;
   onRemove: (url: string) => void;
-  /** Sends one file and returns the response of the upload route. */
-  upload: (form: FormData) => Promise<Response>;
+  /** Sends one file and returns its address. */
+  upload: (file: File) => Promise<string>;
   onBusyChange: (busy: boolean) => void;
   readOnly?: boolean;
 }) {
@@ -44,12 +44,7 @@ export function ReferenceFiles({
       }
       setProgress(`Uploading ${i + 1} of ${files.length}`);
       try {
-        const form = new FormData();
-        form.append('attachment', file);
-        const res = await upload(form);
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.url) throw new Error(data.error || 'The server did not accept it');
-        onAdd(data.url);
+        onAdd(await upload(file));
         added += 1;
       } catch (error) {
         toast.error(`${file.name} was not uploaded`, { description: error instanceof Error ? error.message : undefined });
